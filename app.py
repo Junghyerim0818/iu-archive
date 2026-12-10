@@ -38,6 +38,7 @@ from sqlalchemy import func, inspect, literal, or_, text
 from sqlalchemy.pool import NullPool
 from werkzeug.utils import secure_filename
 
+import collector
 from media import (
     DERIVATIVE_VERSION,
     SNIFF_BYTES,
@@ -110,6 +111,8 @@ app.config.update(
     DERIVATIVE_WORKERS=int(os.getenv("DERIVATIVE_WORKERS", "4")),
     # 이미지 지문 거리가 이 값 이하면 '중복 의심' (0~64, 작을수록 엄격)
     SIMILAR_MAX_DISTANCE=int(os.getenv("SIMILAR_MAX_DISTANCE", "10")),
+    # SNS 가져오기에서 '공식' 태그를 붙일 계정 (쉼표로 구분, @ 없이)
+    OFFICIAL_ACCOUNTS=os.getenv("OFFICIAL_ACCOUNTS", "dlwlrma,_IUofficial"),
     APP_TIMEZONE=os.getenv("APP_TIMEZONE", "Asia/Seoul"),
     STORAGE_BACKEND=os.getenv("STORAGE_BACKEND", "local"),  # local or gcs
     GCS_BUCKET=os.getenv("GCS_BUCKET"),
@@ -214,6 +217,7 @@ class Photo(db.Model):
     # 중복 찾기
     content_md5 = db.Column(db.String(32))  # 업로드된 파일 그대로의 MD5 (완전히 같은 파일 차단)
     phash = db.Column(db.String(16))  # 이미지 지문 (비슷한 사진 찾기, media.dhash_image)
+    source_url = db.Column(db.String(512))  # SNS 가져오기로 들어온 사진의 원본 게시물 주소
 
     user = db.relationship("User", backref="photos")
 
@@ -234,6 +238,7 @@ PHOTO_EXTRA_COLUMNS = {
     "meta_clean": "BOOLEAN DEFAULT FALSE",
     "content_md5": "VARCHAR(32)",
     "phash": "VARCHAR(16)",
+    "source_url": "VARCHAR(512)",
 }
 PHOTO_INDEXES = {
     "ix_photo_status_taken_date": "photo (status, taken_date)",
@@ -1141,6 +1146,152 @@ def backfill_derivatives_command():
 ADMIN_PHOTOS_PER_PAGE = 48
 
 
+# ---------------------------------------------------------------------------
+# SNS 반자동 가져오기 (관리자)
+# ---------------------------------------------------------------------------
+
+COLLECT_MAX_IMAGES = 10
+COLLECT_TIME_BUDGET = 25  # 초
+_collect_executor = ThreadPoolExecutor(max_workers=4)
+
+
+def official_accounts() -> list:
+    return [a.strip().lstrip("@") for a in app.config["OFFICIAL_ACCOUNTS"].split(",") if a.strip()]
+
+
+def _download_collected_image(url: str):
+    """(스레드) 이미지 내려받기. 유튜브 고화질 썸네일이 없으면 작은 썸네일로 대체."""
+    last_error = None
+    for candidate in [url] + collector.image_fallbacks(url):
+        try:
+            _, _, data = collector.http_get(candidate, collector.MAX_IMAGE_BYTES, "image/*")
+            return candidate, data
+        except collector.CollectError as exc:
+            last_error = exc
+    raise last_error
+
+
+@app.route("/admin/collect")
+@admin_required
+def admin_collect():
+    return render_template("admin_collect.html", user=current_user(), today=local_today(),
+                           official_accounts=official_accounts())
+
+
+@app.route("/admin/collect/preview", methods=["POST"])
+@admin_required
+def admin_collect_preview():
+    """게시물 주소 → 사진 후보, 제목, 날짜, 태그(플랫폼·계정·해시태그·공식)."""
+    url = str((request.get_json(silent=True) or {}).get("url") or "").strip()
+    try:
+        result = collector.collect(url)
+    except collector.CollectError as exc:
+        return json_error(str(exc), error_type="collect_failed")
+    except Exception as exc:  # 예상 못한 페이지 형식
+        app.logger.warning(f"SNS 가져오기 미리보기 실패 ({url}): {exc}")
+        return json_error("페이지를 읽지 못했어요.", error_type="collect_failed")
+    return jsonify({"success": True, **result.as_dict(official_accounts())})
+
+
+@app.route("/admin/collect/import", methods=["POST"])
+@admin_required
+def admin_collect_import():
+    """고른 사진을 내려받아 아카이브에 넣음 (기본: 승인 대기). 같은 파일은 건너뜀."""
+    data = request.get_json(silent=True) or {}
+    source_url = str(data.get("source_url") or "").strip()[:512]
+    if source_url and not source_url.lower().startswith(("http://", "https://")):
+        return json_error("출처 주소가 올바르지 않아요.")
+    images = []
+    for value in data.get("images") or []:
+        url = collector.upgrade_image_url(str(value).strip())
+        if url.lower().startswith(("http://", "https://")) and url not in images:
+            images.append(url)
+    if not images:
+        return json_error("가져올 사진을 골라 주세요.")
+    if len(images) > COLLECT_MAX_IMAGES:
+        return json_error(f"한 번에 {COLLECT_MAX_IMAGES}장까지 가져올 수 있어요.")
+
+    taken_date_value = parse_date(data.get("taken_date"), default=local_today())
+    if not taken_date_value:
+        return json_error("날짜 형식이 올바르지 않습니다.")
+    event_name = normalize_event_name(data.get("event_name"))
+    tags = normalize_tags(data.get("tags"))
+    status = "approved" if data.get("approve") else "pending"
+    user = current_user()
+
+    futures = {_collect_executor.submit(_download_collected_image, url): (i, url) for i, url in enumerate(images)}
+    wait(futures, timeout=COLLECT_TIME_BUDGET)
+    downloaded = []  # (index, 요청 주소, 실제 주소, 바이트)
+    results = {}
+    for future, (index, url) in futures.items():
+        if not future.done():
+            results[index] = {"url": url, "status": "failed", "reason": "시간이 너무 오래 걸려요."}
+        elif future.exception():
+            exc = future.exception()
+            reason = str(exc) if isinstance(exc, collector.CollectError) else "내려받지 못했어요."
+            results[index] = {"url": url, "status": "failed", "reason": reason}
+        else:
+            used_url, content = future.result()
+            downloaded.append((index, url, used_url, content))
+
+    dupes = existing_duplicates(md5_hex(content) for *_, content in downloaded)
+    base_ts = datetime.utcnow()
+    new_photos, data_by_path, saved_paths, seen = [], {}, [], set()
+    try:
+        for index, url, used_url, content in sorted(downloaded):
+            fmt = sniff_image_format(content[:SNIFF_BYTES])
+            digest = md5_hex(content)
+            if fmt not in SUPPORTED_FORMATS:
+                results[index] = {"url": url, "status": "failed", "reason": "이미지 파일이 아니에요."}
+                continue
+            if digest in dupes or digest in seen:
+                reason = duplicate_reason(dupes[digest]) if digest in dupes else "같은 사진이 두 번 들어 있어요."
+                results[index] = {"url": url, "status": "skipped", "reason": reason}
+                continue
+            seen.add(digest)
+            name = collector.filename_for(used_url, fmt, index)
+            relative_path = make_relative_path(taken_date_value, name, index, base_ts)
+            save_file(relative_path, content, SNIFFED_MIME_TYPES[fmt])
+            saved_paths.append(relative_path)
+            data_by_path[relative_path] = content
+            photo = Photo(
+                user_id=user.id,
+                relative_path=relative_path,
+                original_name=name,
+                event_name=event_name,
+                taken_date=taken_date_value,
+                tags=tags,
+                status=status,
+                file_size=len(content),
+                content_md5=digest,
+                source_url=source_url or used_url,
+            )
+            new_photos.append(photo)
+            results[index] = {"url": url, "status": "imported"}
+        db.session.add_all(new_photos)
+        db.session.commit()
+    except Exception as exc:
+        db.session.rollback()
+        for path in saved_paths:
+            delete_file(path)
+        app.logger.error(f"SNS 가져오기 저장 실패: {exc}", exc_info=True)
+        return json_error("저장 중 오류가 발생했어요.", 500)
+
+    safe_process_photos(new_photos, data_by_path=data_by_path)
+    ordered = [results[i] for i in sorted(results)]
+    for item in ordered:
+        if item["status"] == "imported":
+            item["photo_id"] = new_photos.pop(0).id
+    imported = sum(1 for r in ordered if r["status"] == "imported")
+    return jsonify({
+        "success": imported > 0,
+        "imported": imported,
+        "status": status,
+        "results": ordered,
+        "error": None if imported else (ordered[0]["reason"] if ordered else "가져온 사진이 없어요."),
+    }), (200 if imported else 400)
+
+
 @app.route("/admin/photos")
 @admin_required
 def admin_photos():
@@ -1425,6 +1576,7 @@ def api_archive_photos():
                 "taken_date": photo.taken_date.isoformat() if photo.taken_date else None,
                 "tags": split_tags(photo.tags),
                 "download_count": photo.download_count or 0,
+                "source_url": photo.source_url,
             }
             for photo in photos
         ],

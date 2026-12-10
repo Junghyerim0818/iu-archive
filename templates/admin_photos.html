@@ -9,6 +9,7 @@
   <div class="admin-subnav">
     <a href="{{ url_for('admin_pending') }}">승인 대기</a>
     <a href="{{ url_for('admin_photos') }}" class="active">승인된 사진</a>
+    <a href="{{ url_for('admin_collect') }}">SNS 가져오기</a>
   </div>
 
   <form method="get" action="{{ url_for('admin_photos') }}" class="admin-search">
@@ -73,6 +74,12 @@
               <span class="info-label">다운로드</span>
               <span class="info-value">{{ photo.download_count or 0 }}회</span>
             </div>
+            {% if photo.source_url and photo.source_url.startswith('http') %}
+            <div class="photo-info-row">
+              <span class="info-label">출처</span>
+              <a class="info-value source-link" href="{{ photo.source_url }}" target="_blank" rel="noopener noreferrer" onclick="event.stopPropagation()">원본 게시물 ↗</a>
+            </div>
+            {% endif %}
             <form method="post" action="{{ url_for('admin_photos_delete') }}" class="admin-photo-actions single-delete-form" onclick="event.stopPropagation()">
               <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
               <input type="hidden" name="photo_ids" value="{{ photo.id }}">

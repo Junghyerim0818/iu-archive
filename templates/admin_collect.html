@@ -1,0 +1,171 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="admin-container">
+  <div class="admin-header">
+    <h1>SNS에서 가져오기</h1>
+    <p>게시물 주소를 붙여 넣으면 사진과 정보를 읽어 와요. 플랫폼·계정·해시태그 태그가 자동으로 붙어요.</p>
+  </div>
+
+  <div class="admin-subnav">
+    <a href="{{ url_for('admin_pending') }}">승인 대기</a>
+    <a href="{{ url_for('admin_photos') }}">승인된 사진</a>
+    <a href="{{ url_for('admin_collect') }}" class="active">SNS 가져오기</a>
+  </div>
+
+  <form class="collect-form" id="collectForm">
+    <input type="url" id="collectUrl" placeholder="https://x.com/…/status/…  ·  https://www.instagram.com/p/…  ·  https://youtu.be/…" required>
+    <button type="submit" class="btn btn-primary" id="collectBtn">불러오기</button>
+  </form>
+  <p class="collect-help">
+    공개 게시물의 미리보기 정보를 읽어요. 로그인이 필요한 게시물은 사진을 못 찾을 수 있는데,
+    그럴 땐 사진에서 마우스 오른쪽 → <b>이미지 주소 복사</b>로 아래 "이미지 주소 직접 추가"에 붙여 넣으면 돼요.
+    {% if official_accounts %}<br>공식 계정({% for a in official_accounts %}@{{ a }}{% if not loop.last %}, {% endif %}{% endfor %})의 게시물에는 '공식' 태그도 붙어요.{% endif %}
+  </p>
+
+  <section class="collect-result" id="collectResult" hidden>
+    <div class="collect-source">
+      <span class="collect-platform" id="collectPlatform"></span>
+      <a id="collectSourceLink" target="_blank" rel="noopener noreferrer"></a>
+    </div>
+    <ul class="collect-warnings" id="collectWarnings"></ul>
+
+    <div class="collect-images" id="collectImages"></div>
+
+    <label class="collect-field">
+      <span>이미지 주소 직접 추가 (한 줄에 하나)</span>
+      <textarea id="collectExtra" rows="3" placeholder="https://pbs.twimg.com/media/…"></textarea>
+    </label>
+
+    <div class="collect-grid">
+      <label class="collect-field">
+        <span>행사명</span>
+        <input type="text" id="collectName" maxlength="100" placeholder="예: 2024 HEREH 서울">
+      </label>
+      <label class="collect-field">
+        <span>날짜</span>
+        <input type="date" id="collectDate" value="{{ today }}">
+      </label>
+    </div>
+    <label class="collect-field">
+      <span>태그 (쉼표로 구분, 자동으로 채워져요)</span>
+      <input type="text" id="collectTags">
+    </label>
+    <label class="collect-approve">
+      <input type="checkbox" id="collectApprove"> 승인 대기를 거치지 않고 바로 승인
+    </label>
+
+    <div class="collect-actions">
+      <button type="button" class="btn btn-primary" id="importBtn">선택한 사진 가져오기</button>
+      <span class="collect-status" id="collectStatus"></span>
+    </div>
+    <ul class="collect-log" id="collectLog"></ul>
+  </section>
+</div>
+
+<script>
+(function () {
+  const $ = (id) => document.getElementById(id);
+  let current = null;
+
+  function setStatus(text) { $('collectStatus').textContent = text || ''; }
+
+  function imageTile(url, checked) {
+    const tile = document.createElement('label');
+    tile.className = 'collect-image';
+    const box = document.createElement('input');
+    box.type = 'checkbox';
+    box.checked = checked;
+    box.value = url;
+    const img = document.createElement('img');
+    img.src = url;
+    img.alt = '';
+    img.loading = 'lazy';
+    img.referrerPolicy = 'no-referrer';
+    img.onerror = () => { tile.classList.add('broken'); };
+    const note = document.createElement('span');
+    note.textContent = '미리보기를 못 불러왔어요 (가져오기는 될 수 있어요)';
+    tile.append(box, img, note);
+    return tile;
+  }
+
+  $('collectForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const url = $('collectUrl').value.trim();
+    if (!url) return;
+    $('collectBtn').disabled = true;
+    $('collectBtn').textContent = '읽는 중...';
+    try {
+      const res = await fetch('/admin/collect/preview', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ url })
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) throw new Error(data.error || `HTTP ${res.status}`);
+      current = data;
+      $('collectPlatform').textContent = data.platform || '웹';
+      $('collectSourceLink').textContent = data.source_url;
+      $('collectSourceLink').href = data.source_url;
+      $('collectWarnings').replaceChildren(...(data.warnings || []).map(w => {
+        const li = document.createElement('li'); li.textContent = w; return li;
+      }));
+      $('collectImages').replaceChildren(...data.images.map(u => imageTile(u, true)));
+      $('collectExtra').value = '';
+      $('collectName').value = data.title || '';
+      if (data.taken_date) $('collectDate').value = data.taken_date;
+      $('collectTags').value = (data.tags || []).join(', ');
+      $('collectLog').replaceChildren();
+      setStatus('');
+      $('collectResult').hidden = false;
+    } catch (err) {
+      showAlert(`불러오지 못했어요.\n${err.message}`, 'SNS 가져오기', 'error');
+    } finally {
+      $('collectBtn').disabled = false;
+      $('collectBtn').textContent = '불러오기';
+    }
+  });
+
+  $('importBtn').addEventListener('click', async () => {
+    if (!current) return;
+    const picked = Array.from(document.querySelectorAll('#collectImages input:checked')).map(b => b.value);
+    const extra = $('collectExtra').value.split(/\s+/).map(s => s.trim()).filter(s => /^https?:\/\//i.test(s));
+    const images = Array.from(new Set(picked.concat(extra)));
+    if (!images.length) { showAlert('가져올 사진을 골라 주세요.', 'SNS 가져오기', 'info'); return; }
+
+    $('importBtn').disabled = true;
+    setStatus(`${images.length}장 가져오는 중...`);
+    try {
+      const res = await fetch('/admin/collect/import', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          source_url: current.source_url,
+          images,
+          event_name: $('collectName').value,
+          taken_date: $('collectDate').value,
+          tags: $('collectTags').value,
+          approve: $('collectApprove').checked
+        })
+      });
+      const data = await res.json();
+      const labels = { imported: '가져옴', skipped: '건너뜀', failed: '실패' };
+      $('collectLog').replaceChildren(...(data.results || []).map(r => {
+        const li = document.createElement('li');
+        li.className = r.status;
+        li.textContent = `${labels[r.status] || r.status} · ${r.url}${r.reason ? ' — ' + r.reason : ''}`;
+        return li;
+      }));
+      if (data.imported) {
+        setStatus(`${data.imported}장을 ${data.status === 'approved' ? '바로 승인했어요' : '승인 대기에 넣었어요'}.`);
+      } else {
+        setStatus(data.error || '가져온 사진이 없어요.');
+      }
+    } catch (err) {
+      setStatus('가져오기 중 오류가 발생했어요.');
+    } finally {
+      $('importBtn').disabled = false;
+    }
+  });
+})();
+</script>
+{% endblock %}

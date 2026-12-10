@@ -1033,3 +1033,85 @@ def test_backfill_adds_fingerprint_to_old_photos(app_module, client, tmp_path):
     with app_module.app.app_context():
         photo = app_module.db.session.get(app_module.Photo, pid)
         assert photo.phash and photo.thumb_path == "derived/v1/thumb/x.webp"  # 썸네일은 다시 만들지 않음
+
+
+# --- SNS 가져오기 ---------------------------------------------------------------
+
+
+@pytest.fixture()
+def fake_sns(app_module, monkeypatch):
+    import collector
+
+    pages = {}
+
+    def http_get(url, max_bytes, accept="*/*"):
+        if url not in pages:
+            raise collector.CollectError("페이지가 응답하지 않아요 (HTTP 404).")
+        content_type, body = pages[url]
+        return url, content_type, body
+
+    monkeypatch.setattr(collector, "http_get", http_get)
+    return pages
+
+
+def test_collect_preview_and_import(app_module, client, fake_sns):
+    admin = make_user(app_module, "admin@example.com", is_admin=True)
+    post = "https://x.com/_IUofficial/status/1697434117512052866"
+    img1 = "https://pbs.twimg.com/media/AAA?format=jpg&name=orig"
+    img2 = "https://pbs.twimg.com/media/BBB?format=jpg&name=orig"
+    fake_sns[post] = ("text/html", (
+        f'<meta property="og:image" content="{img1}"><meta property="og:image" content="{img2}">'
+        '<meta property="og:description" content="콘서트 #아이유">').encode())
+    fake_sns[img1] = ("image/jpeg", scene_jpeg(11))
+    fake_sns[img2] = ("image/jpeg", scene_jpeg(12))
+    login(client, admin)
+
+    assert client.get("/admin/collect").status_code == 200
+    preview = client.post("/admin/collect/preview", json={"url": post}, headers={"X-CSRF-Token": CSRF}).get_json()
+    assert preview["success"] and preview["images"] == [img1, img2]
+    assert preview["tags"] == ["X", "@_IUofficial", "공식", "아이유"]
+
+    resp = client.post("/admin/collect/import", headers={"X-CSRF-Token": CSRF}, json={
+        "source_url": post, "images": [img1, img2, "https://pbs.twimg.com/media/GONE?format=jpg&name=orig"],
+        "event_name": preview["title"], "taken_date": preview["taken_date"], "tags": ", ".join(preview["tags"]),
+    })
+    body = resp.get_json()
+    assert resp.status_code == 200 and body["imported"] == 2 and body["status"] == "pending"
+    assert [r["status"] for r in body["results"]] == ["imported", "imported", "failed"]
+    with app_module.app.app_context():
+        photos = app_module.Photo.query.order_by(app_module.Photo.id).all()
+        assert len(photos) == 2
+        p = photos[0]
+        assert p.status == "pending" and p.source_url == post
+        assert p.taken_date == date(2023, 9, 1) and p.event_name == "콘서트"
+        assert "X" in p.tags.split(",") and "공식" in p.tags.split(",")
+        assert p.thumb_path and p.phash and p.content_md5
+        assert p.original_name == "AAA.jpg"
+
+    # 같은 사진은 다시 가져오지 않음, 바로 승인 옵션
+    resp = client.post("/admin/collect/import", headers={"X-CSRF-Token": CSRF},
+                       json={"source_url": post, "images": [img1], "approve": True})
+    assert resp.status_code == 400
+    assert resp.get_json()["results"][0]["status"] == "skipped"
+
+    html = client.get("/admin/pending").get_data(as_text=True)
+    assert "원본 게시물" in html and post in html
+
+
+def test_collect_requires_admin_and_rejects_bad_input(app_module, client, fake_sns):
+    user = make_user(app_module)
+    login(client, user)
+    resp = client.post("/admin/collect/preview", json={"url": "https://x.com/a/status/1"}, headers={"X-CSRF-Token": CSRF})
+    assert resp.status_code == 403
+
+    admin = make_user(app_module, "admin@example.com", is_admin=True)
+    login(client, admin)
+    resp = client.post("/admin/collect/preview", json={"url": "http://127.0.0.1/"}, headers={"X-CSRF-Token": CSRF})
+    assert resp.status_code == 400  # 테스트에선 가짜 웹이라 404, 실제로는 내부망 차단
+    resp = client.post("/admin/collect/import", headers={"X-CSRF-Token": CSRF},
+                       json={"source_url": "javascript:alert(1)", "images": ["https://a.com/x.jpg"]})
+    assert resp.status_code == 400
+    fake_sns["https://a.com/page.html"] = ("text/html", b"<html>not an image</html>")
+    resp = client.post("/admin/collect/import", headers={"X-CSRF-Token": CSRF},
+                       json={"images": ["https://a.com/page.html"]})
+    assert resp.status_code == 400 and resp.get_json()["results"][0]["reason"] == "이미지 파일이 아니에요."
