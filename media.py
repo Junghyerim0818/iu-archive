@@ -88,6 +88,7 @@ class Derivatives:
     height: int
     files: dict  # kind -> WebP bytes
     converted_jpeg: Optional[bytes] = None  # HEIC 원본을 대신할 JPG (그 외 형식은 None)
+    phash: Optional[str] = None  # 이미지 지문 (중복 찾기용, dhash 참고)
 
 
 def _target_size(width: int, height: int, short_side, long_max) -> tuple[int, int]:
@@ -137,7 +138,9 @@ def make_derivatives(data: bytes) -> Derivatives:
                 buf = BytesIO()
                 resized.save(buf, "WEBP", quality=quality, method=4, icc_profile=icc_profile)
                 files[kind] = buf.getvalue()
-            return Derivatives(width=width, height=height, files=files, converted_jpeg=converted_jpeg)
+            return Derivatives(
+                width=width, height=height, files=files, converted_jpeg=converted_jpeg, phash=dhash_image(img)
+            )
     except Image.DecompressionBombError as exc:
         raise ImageProcessingError(f"이미지가 너무 큽니다: {exc}") from exc
     except (OSError, ValueError, SyntaxError) as exc:
@@ -324,3 +327,39 @@ def _reencode_without_metadata(data: bytes, fmt: str) -> bytes:
             return buf.getvalue()
     except Exception as exc:
         raise ImageProcessingError(f"메타데이터를 제거할 수 없습니다: {exc}") from exc
+
+
+# ---------------------------------------------------------------------------
+# 중복 찾기용 이미지 지문 (difference hash, 64비트)
+# ---------------------------------------------------------------------------
+#
+# 사진을 9x8 흑백으로 줄인 뒤 옆 칸보다 밝은지(1)/어두운지(0)를 64칸 기록한다.
+# 크기 변경·재압축·약한 보정에는 거의 그대로이고, 다른 사진이면 크게 달라진다.
+# 두 지문의 다른 비트 수(해밍 거리)가 작을수록 같은 사진일 가능성이 높다.
+#   0~3: 사실상 같은 사진 / 4~8: 매우 비슷함(재압축, 살짝 자름) / 10 이상: 다른 사진
+
+def dhash_image(img: "Image.Image") -> str:
+    small = img.convert("L").resize((9, 8), Image.LANCZOS)
+    px = list(small.getdata())
+    bits = 0
+    for row in range(8):
+        for col in range(8):
+            bits = (bits << 1) | (1 if px[row * 9 + col] > px[row * 9 + col + 1] else 0)
+    return f"{bits:016x}"
+
+
+def image_dhash(data: bytes) -> str:
+    """이미지 바이트 → 지문. 열 수 없으면 ImageProcessingError."""
+    try:
+        with Image.open(BytesIO(data)) as img:
+            img.draft("L", (256, 256))  # JPEG는 작게 디코딩해서 빠름
+            img = ImageOps.exif_transpose(img)
+            return dhash_image(img)
+    except Image.DecompressionBombError as exc:
+        raise ImageProcessingError(f"이미지가 너무 큽니다: {exc}") from exc
+    except (OSError, ValueError, SyntaxError) as exc:
+        raise ImageProcessingError(f"이미지를 처리할 수 없습니다: {exc}") from exc
+
+
+def hamming(a: str, b: str) -> int:
+    return (int(a, 16) ^ int(b, 16)).bit_count()

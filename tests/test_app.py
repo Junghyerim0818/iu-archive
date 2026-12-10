@@ -221,7 +221,7 @@ def test_local_upload_enforces_daily_count(app_module, client):
     app_module.app.config["DAILY_UPLOAD_LIMIT"] = 2
     uid = make_user(app_module)
     login(client, uid)
-    files = [(io.BytesIO(JPEG_MAGIC + b"abc"), f"{i}.jpg", "image/jpeg") for i in range(3)]
+    files = [(io.BytesIO(JPEG_MAGIC + b"abc" + bytes([i])), f"{i}.jpg", "image/jpeg") for i in range(3)]
     resp = client.post(
         "/api/upload",
         data={"photos": files},
@@ -244,8 +244,12 @@ class FakeBlob:
         return f"https://storage.test/{self.name}?method={kwargs.get('method')}"
 
     def upload_from_string(self, data, content_type=None):
+        import base64
+        import hashlib
+
         self.data = data
         self.size, self.content_type = len(data), content_type
+        self.md5_hash = base64.b64encode(hashlib.md5(data).digest()).decode()  # GCS 처럼 base64 MD5
         self.bucket.store[self.name] = self
 
     def download_as_bytes(self, start=None, end=None):
@@ -271,7 +275,9 @@ class FakeBucket:
 
     def put(self, name, size=None, content_type="image/jpeg", data=None):
         if data is None:
-            data = JPEG_MAGIC + b"x" * max(0, size - len(JPEG_MAGIC))
+            # 경로를 섞어서 파일마다 내용이 다르게 (같은 파일은 중복으로 걸러지므로)
+            seed = JPEG_MAGIC + name.encode()
+            data = seed + b"x" * max(0, size - len(seed))
         self.blob(name).upload_from_string(data, content_type)
 
 
@@ -887,3 +893,143 @@ def test_thumb_url_changes_with_photo_and_cdn_cache_is_short(app_module, client,
         old = app_module.variant_url(photo, "thumb")
         photo.relative_path = "2024-05-01/other.jpg"
         assert app_module.variant_url(photo, "thumb") != old
+
+
+# --- 중복 거르기 -----------------------------------------------------------------
+
+
+def scene_jpeg(seed=1, size=(1200, 900), quality=90):
+    """실제 사진처럼 매끈한 장면 (seed 가 다르면 다른 사진)."""
+    import random
+    from io import BytesIO
+
+    from PIL import Image, ImageDraw, ImageFilter
+
+    rnd = random.Random(seed)
+    img = Image.new("RGB", (1200, 900))
+    draw = ImageDraw.Draw(img)
+    for y in range(900):
+        draw.line([(0, y), (1200, y)], fill=(rnd.randint(0, 40) + y // 6, 60 + y // 8, 120))
+    for _ in range(8):
+        x, y, r = rnd.randint(0, 1200), rnd.randint(0, 900), rnd.randint(60, 220)
+        draw.ellipse((x - r, y - r, x + r, y + r), fill=tuple(rnd.randint(40, 255) for _ in range(3)))
+    img = img.filter(ImageFilter.GaussianBlur(6)).resize(size)
+    buf = BytesIO()
+    img.save(buf, "JPEG", quality=quality)
+    return buf.getvalue()
+
+
+def local_upload(client, data, name="a.jpg"):
+    import io
+
+    return client.post(
+        "/api/upload",
+        data={"photos": [(io.BytesIO(d), n, "image/jpeg") for d, n in data] if isinstance(data, list)
+              else (io.BytesIO(data), name, "image/jpeg")},
+        headers={"X-CSRF-Token": CSRF},
+        content_type="multipart/form-data",
+    )
+
+
+def test_exact_duplicate_upload_is_blocked(app_module, client):
+    uid = make_user(app_module)
+    login(client, uid)
+    photo = scene_jpeg(1)
+    assert local_upload(client, photo).status_code == 200
+
+    resp = local_upload(client, photo, "copy.jpg")
+    assert resp.status_code == 400
+    body = resp.get_json()
+    assert body["error_type"] == "duplicate" and "승인을 기다리는" in body["error"]
+
+    # 섞여 있으면 같은 파일만 빼고 올림 (한 번에 같은 파일 두 장도 걸러냄)
+    resp = local_upload(client, [(photo, "dup.jpg"), (scene_jpeg(2), "new.jpg"), (scene_jpeg(2), "new2.jpg")])
+    assert resp.status_code == 200
+    body = resp.get_json()
+    assert body["count"] == 1 and "2개는 이미 올라온 사진이라 제외" in body["message"]
+    with app_module.app.app_context():
+        assert app_module.Photo.query.count() == 2
+
+
+def test_cancelled_photo_can_be_uploaded_again(app_module, client):
+    uid = make_user(app_module)
+    login(client, uid)
+    photo = scene_jpeg(3)
+    assert local_upload(client, photo).status_code == 200
+    with app_module.app.app_context():
+        pid = app_module.Photo.query.one().id
+    client.post(f"/photos/{pid}/cancel", data={"csrf_token": CSRF})
+    assert local_upload(client, photo).status_code == 200
+
+
+def test_gcs_exact_duplicate_rejected_and_deleted(app_module, client, gcs):
+    uid = make_user(app_module)
+    login(client, uid)
+    photo = scene_jpeg(4)
+    items = presign(client, [{"name": "a.jpg", "size": 10, "type": "image/jpeg"},
+                             {"name": "b.jpg", "size": 10, "type": "image/jpeg"}]).get_json()["presigned_urls"]
+    for it in items:  # 같은 파일을 두 번 고른 경우
+        gcs.put(it["path"], data=photo)
+    resp = complete(client, [it["token"] for it in items])
+    assert resp.status_code == 200
+    assert resp.get_json()["count"] == 1
+    assert items[1]["path"] not in gcs.store
+
+    item = presign(client, [{"name": "c.jpg", "size": 10, "type": "image/jpeg"}]).get_json()["presigned_urls"][0]
+    gcs.put(item["path"], data=photo)
+    resp = complete(client, [item["token"]])
+    assert resp.status_code == 400 and "이미" in resp.get_json()["error"]
+    assert item["path"] not in gcs.store
+
+
+def test_admin_sees_similar_photos_and_auto_select(app_module, client):
+    admin = make_user(app_module, "admin@example.com", is_admin=True)
+    fan = make_user(app_module, "fan@example.com")
+    login(client, admin)
+    assert local_upload(client, scene_jpeg(5)).status_code == 200
+    client.post("/admin/pending", data={"action": "batch_approve", "photo_ids": "1", "csrf_token": CSRF})
+
+    login(client, fan)
+    # 승인된 사진을 줄여서 다시 저장한 것(비슷함) + 전혀 다른 사진
+    assert local_upload(client, [(scene_jpeg(5, size=(600, 450), quality=60), "small.jpg"),
+                                 (scene_jpeg(6), "other.jpg")]).status_code == 200
+    with app_module.app.app_context():
+        photos = {p.original_name: p for p in app_module.Photo.query.all()}
+        assert all(p.phash for p in photos.values())
+        small_id, other_id = photos["small.jpg"].id, photos["other.jpg"].id
+
+    login(client, admin)
+    html = client.get("/admin/pending").get_data(as_text=True)
+    assert "중복 의심: <strong>1장</strong>" in html
+    assert f'data-photo-id="{small_id}" data-dup-select="1"' in html
+    assert f'data-photo-id="{other_id}" data-dup-select' not in html
+    assert "거의 같음" in html or "비슷함" in html
+
+
+def test_pending_duplicates_keep_the_earlier_one(app_module, client):
+    a = make_user(app_module, "a@example.com")
+    b = make_user(app_module, "b@example.com")
+    admin = make_user(app_module, "admin@example.com", is_admin=True)
+    login(client, a)
+    local_upload(client, scene_jpeg(7))
+    login(client, b)
+    local_upload(client, scene_jpeg(7, quality=70))  # 다시 압축한 같은 사진
+    login(client, admin)
+    html = client.get("/admin/pending").get_data(as_text=True)
+    assert "중복 의심: <strong>2장</strong>" in html
+    assert 'data-photo-id="2" data-dup-select="1"' in html  # 나중에 올라온 것만 자동 선택
+    assert 'data-photo-id="1" data-dup-select' not in html
+
+
+def test_backfill_adds_fingerprint_to_old_photos(app_module, client, tmp_path):
+    admin = make_user(app_module, "admin@example.com", is_admin=True)
+    pid = add_photo(app_module, admin, relative_path="2024-05-01/old.jpg", meta_clean=True,
+                    thumb_path="derived/v1/thumb/x.webp", display_path="derived/v1/display/x.webp")
+    write_local(tmp_path, "2024-05-01/old.jpg", scene_jpeg(8))
+    login(client, admin)
+    assert client.get("/admin/derivatives").get_json()["remaining"] == 1
+    data = client.post("/admin/derivatives", headers={"X-CSRF-Token": CSRF}).get_json()
+    assert data["remaining"] == 0
+    with app_module.app.app_context():
+        photo = app_module.db.session.get(app_module.Photo, pid)
+        assert photo.phash and photo.thumb_path == "derived/v1/thumb/x.webp"  # 썸네일은 다시 만들지 않음

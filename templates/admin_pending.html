@@ -34,6 +34,17 @@
       <span>대기 중인 업로드: <strong>{{ total_count }}개</strong></span>
     </div>
 
+    {% if similar %}
+      <!-- 중복 의심 요약 -->
+      <div class="pending-count duplicate-summary">
+        <span>중복 의심: <strong>{{ similar|length }}장</strong>
+          <small>이미 승인된 사진이나 먼저 올라온 사진과 같거나 매우 비슷해요. 카드 아래에서 비교해 보세요.</small></span>
+        {% if auto_select %}
+          <button type="button" class="btn btn-primary" id="selectDuplicatesBtn">중복 의심만 선택 ({{ auto_select|length }}장)</button>
+        {% endif %}
+      </div>
+    {% endif %}
+
     <!-- 일괄 처리 버튼 -->
     <div class="admin-batch-actions" id="batchActions" style="display: none;">
       <div class="batch-actions-info">
@@ -96,7 +107,8 @@
                 <div class="admin-photos-grid">
                 {% for photo in user_group.photos %}
                   {% set photo_id = photo.id %}
-                  <div class="admin-photo-card" data-photo-id="{{ photo_id }}" onclick="togglePhotoSelection({{ photo_id }})">
+                  {% set dups = similar.get(photo_id, []) %}
+                  <div class="admin-photo-card{% if dups %} is-duplicate{% endif %}" data-photo-id="{{ photo_id }}"{% if photo_id in auto_select %} data-dup-select="1"{% endif %} onclick="togglePhotoSelection({{ photo_id }})">
                     <div class="photo-checkbox-wrapper" onclick="event.stopPropagation()">
                       <input type="checkbox" class="photo-checkbox" id="photo_{{ photo_id }}" value="{{ photo_id }}" onchange="updateSelection()">
                       <label for="photo_{{ photo_id }}" class="photo-checkbox-label" onclick="event.stopPropagation()"></label>
@@ -124,6 +136,23 @@
                         <span class="info-label">태그</span>
                         <span class="info-value">{{ photo.tags }}</span>
                       </div>
+                      {% endif %}
+                      {% if dups %}
+                        <div class="dup-box" onclick="event.stopPropagation()">
+                          <div class="dup-title">중복 의심 {{ dups|length }}장</div>
+                          <div class="dup-list">
+                            {% for m in dups %}
+                              <button type="button" class="dup-item" data-src="{{ display_url(m.photo) }}" data-alt="{{ m.photo.event_name or '' }}"
+                                      title="{{ m.photo.event_name or '기타' }} · {{ m.photo.taken_date }}">
+                                <img src="{{ thumb_url(m.photo) }}" alt="" loading="lazy" decoding="async">
+                                <span class="dup-tag {{ 'exact' if m.exact else '' }}">
+                                  {{ '같은 파일' if m.exact else ('거의 같음' if m.distance <= 3 else '비슷함') }}
+                                </span>
+                                <span class="dup-status">{{ '승인됨' if m.photo.status == 'approved' else '대기중' }}</span>
+                              </button>
+                            {% endfor %}
+                          </div>
+                        </div>
                       {% endif %}
                       <form method="post" class="admin-photo-actions" onclick="event.stopPropagation()">
                         <input type="hidden" name="photo_id" value="{{ photo.id }}">
@@ -250,8 +279,18 @@ document.addEventListener('DOMContentLoaded', function() {
   const retryFailedBtn = document.getElementById('retryFailedBtn');
   if (retryFailedBtn) retryFailedBtn.addEventListener('click', () => runDerivativesBackfill(retryFailedBtn, true));
 
+  // 중복 의심만 선택 → 아래 일괄 거절로 처리
+  const selectDuplicatesBtn = document.getElementById('selectDuplicatesBtn');
+  if (selectDuplicatesBtn) {
+    selectDuplicatesBtn.addEventListener('click', () => {
+      document.querySelectorAll('.admin-photo-card[data-dup-select="1"] .photo-checkbox').forEach(cb => { cb.checked = true; });
+      updateSelection();
+      document.getElementById('batchActions').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    });
+  }
+
   // 확대 보기 (값을 인라인 JS에 넣지 않고 data 속성에서 읽음 → XSS 방지)
-  document.querySelectorAll('.photo-zoom-btn').forEach(btn => {
+  document.querySelectorAll('.photo-zoom-btn, .dup-item').forEach(btn => {
     btn.addEventListener('click', (e) => {
       e.stopPropagation();
       openImageModal(btn.dataset.src, btn.dataset.alt);

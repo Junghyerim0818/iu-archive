@@ -9,7 +9,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from media import (  # noqa: E402
     ImageProcessingError,
+    hamming,
     has_private_metadata,
+    image_dhash,
     make_derivatives,
     sniff_image_format,
     strip_metadata,
@@ -183,3 +185,45 @@ def test_strip_leaves_gif_and_unknown_alone():
     Image.new("P", (8, 8)).save(buf, "GIF")
     assert strip_metadata(buf.getvalue()) == buf.getvalue()
     assert strip_metadata(b"not an image") == b"not an image"
+
+
+# --- 이미지 지문 -----------------------------------------------------------------
+
+
+def test_dhash_survives_resize_recompress_and_differs_for_other_images():
+    img = Image.new("RGB", (800, 600))
+    for x in range(800):
+        for y in range(0, 600, 50):
+            pass
+    from PIL import ImageDraw, ImageFilter
+    draw = ImageDraw.Draw(img)
+    draw.rectangle((0, 0, 800, 600), fill=(60, 90, 160))
+    draw.ellipse((150, 100, 450, 400), fill=(250, 200, 120))
+    draw.rectangle((500, 300, 760, 560), fill=(200, 80, 120))
+    img = img.filter(ImageFilter.GaussianBlur(4))
+
+    def jpg(im, q=90):
+        buf = BytesIO()
+        im.save(buf, "JPEG", quality=q)
+        return buf.getvalue()
+
+    base = image_dhash(jpg(img))
+    assert len(base) == 16
+    assert hamming(base, image_dhash(jpg(img, 40))) <= 3
+    assert hamming(base, image_dhash(jpg(img.resize((400, 300))))) <= 3
+    flipped = img.transpose(Image.FLIP_LEFT_RIGHT)
+    assert hamming(base, image_dhash(jpg(flipped))) > 10
+    assert make_derivatives(jpg(img)).phash == base
+
+
+def test_dhash_respects_exif_rotation():
+    img = Image.new("RGB", (400, 300), (10, 10, 10))
+    from PIL import ImageDraw
+    ImageDraw.Draw(img).rectangle((0, 0, 150, 300), fill=(250, 250, 250))
+    upright = BytesIO()
+    img.rotate(-90, expand=True).save(upright, "JPEG")
+    tagged = BytesIO()
+    exif = Image.Exif()
+    exif[0x0112] = 6  # 보기 프로그램이 90도 돌려서 보여줌
+    img.save(tagged, "JPEG", exif=exif.tobytes())
+    assert hamming(image_dhash(upright.getvalue()), image_dhash(tagged.getvalue())) <= 3

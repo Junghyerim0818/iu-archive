@@ -1,3 +1,4 @@
+import base64
 import hashlib
 import hmac
 import json
@@ -44,6 +45,8 @@ from media import (
     SUPPORTED_FORMATS,
     SUPPORTED_MIME_TYPES,
     ImageProcessingError,
+    hamming,
+    image_dhash,
     make_derivatives,
     sniff_image_format,
     strip_metadata,
@@ -105,6 +108,8 @@ app.config.update(
     # 썸네일 생성에 한 요청이 쓸 수 있는 최대 시간(초). 남은 건 다음 요청/백필에서 처리
     DERIVATIVE_TIME_BUDGET=float(os.getenv("DERIVATIVE_TIME_BUDGET", "8")),
     DERIVATIVE_WORKERS=int(os.getenv("DERIVATIVE_WORKERS", "4")),
+    # 이미지 지문 거리가 이 값 이하면 '중복 의심' (0~64, 작을수록 엄격)
+    SIMILAR_MAX_DISTANCE=int(os.getenv("SIMILAR_MAX_DISTANCE", "10")),
     APP_TIMEZONE=os.getenv("APP_TIMEZONE", "Asia/Seoul"),
     STORAGE_BACKEND=os.getenv("STORAGE_BACKEND", "local"),  # local or gcs
     GCS_BUCKET=os.getenv("GCS_BUCKET"),
@@ -185,6 +190,7 @@ class Photo(db.Model):
         db.Index("ix_photo_status_taken_date", "status", "taken_date"),
         db.Index("ix_photo_user_created_at", "user_id", "created_at"),
         db.Index("ix_photo_relative_path", "relative_path"),
+        db.Index("ix_photo_content_md5", "content_md5"),
     )
 
     id = db.Column(db.Integer, primary_key=True)
@@ -205,6 +211,9 @@ class Photo(db.Model):
     height = db.Column(db.Integer)
     derive_failed = db.Column(db.Boolean, default=False)  # 처리할 수 없는 파일 (손상 등)
     meta_clean = db.Column(db.Boolean, default=False)  # 원본에서 GPS 등 메타데이터 제거 완료
+    # 중복 찾기
+    content_md5 = db.Column(db.String(32))  # 업로드된 파일 그대로의 MD5 (완전히 같은 파일 차단)
+    phash = db.Column(db.String(16))  # 이미지 지문 (비슷한 사진 찾기, media.dhash_image)
 
     user = db.relationship("User", backref="photos")
 
@@ -223,11 +232,14 @@ PHOTO_EXTRA_COLUMNS = {
     "height": "INTEGER",
     "derive_failed": "BOOLEAN DEFAULT FALSE",
     "meta_clean": "BOOLEAN DEFAULT FALSE",
+    "content_md5": "VARCHAR(32)",
+    "phash": "VARCHAR(16)",
 }
 PHOTO_INDEXES = {
     "ix_photo_status_taken_date": "photo (status, taken_date)",
     "ix_photo_user_created_at": "photo (user_id, created_at)",
     "ix_photo_relative_path": "photo (relative_path)",
+    "ix_photo_content_md5": "photo (content_md5)",
 }
 
 
@@ -517,12 +529,14 @@ def converted_path(relative_path: str) -> str:
     return candidate if candidate != relative_path else f"{stem}_converted.jpg"
 
 
-def _process_job(relative_path: str, data: Optional[bytes], clean: bool, derive: bool) -> dict:
+def _process_job(relative_path: str, data: Optional[bytes], clean: bool, derive: bool,
+                 want_hash: bool = False) -> dict:
     """(스레드에서 실행) 사진 1장 처리. DB는 건드리지 않고 바꿀 컬럼 값만 돌려준다.
 
     1. 원본 메타데이터(GPS 등) 제거 → 같은 경로에 덮어씀 (이전에 발급된 서명 URL도 깨끗한 파일을 받음)
     2. 썸네일/확대용 WebP 생성
     3. HEIC면 JPG로 변환해 새 원본으로 저장하고, 예전 HEIC 경로는 `_replaced`로 돌려준다 (DB 반영 후 삭제)
+    4. 중복 찾기용 이미지 지문 계산
     처리할 수 없는 파일이면 derive_failed=True.
     """
     data = data if data is not None else read_file(relative_path)
@@ -540,7 +554,7 @@ def _process_job(relative_path: str, data: Optional[bytes], clean: bool, derive:
 
         if derive or (clean and fmt == "heic"):  # HEIC는 변환이 곧 정리
             result = make_derivatives(data)
-            updates.update(width=result.width, height=result.height)
+            updates.update(width=result.width, height=result.height, phash=result.phash)
             source_path = relative_path
             if result.converted_jpeg is not None:
                 source_path = converted_path(relative_path)
@@ -555,16 +569,19 @@ def _process_job(relative_path: str, data: Optional[bytes], clean: bool, derive:
                 path = derivative_path(source_path, kind)
                 save_file(path, content, "image/webp")
                 updates[VARIANT_COLUMNS[kind]] = path
+        elif want_hash:
+            # 썸네일은 이미 있는 예전 사진: 지문만 계산
+            updates["phash"] = image_dhash(data)
     except ImageProcessingError as exc:
         updates.update(derive_failed=True, _error=str(exc))
     return updates
 
 
 def needs_processing(photo: Photo) -> bool:
-    """썸네일이 없거나 원본 메타데이터가 아직 정리되지 않은 사진."""
+    """썸네일·이미지 지문이 없거나 원본 메타데이터가 아직 정리되지 않은 사진."""
     if is_discarded(photo) or photo.derive_failed:
         return False
-    return not photo.thumb_path or not photo.meta_clean
+    return not photo.thumb_path or not photo.meta_clean or not photo.phash
 
 
 def process_photos(photos: Iterable[Photo], budget: Optional[float] = None,
@@ -578,7 +595,7 @@ def process_photos(photos: Iterable[Photo], budget: Optional[float] = None,
     futures = {
         _derive_executor.submit(
             _process_job, p.relative_path, data_by_path.get(p.relative_path),
-            not p.meta_clean, not p.thumb_path,
+            not p.meta_clean, not p.thumb_path, not p.phash,
         ): p
         for p in targets
     }
@@ -657,8 +674,108 @@ def pending_processing_query():
     return Photo.query.filter(
         Photo.status.notin_(DISCARDED_STATUSES),
         or_(Photo.derive_failed.is_(None), Photo.derive_failed.is_(False)),
-        or_(Photo.thumb_path.is_(None), Photo.meta_clean.is_(None), Photo.meta_clean.is_(False)),
+        or_(
+            Photo.thumb_path.is_(None),
+            Photo.meta_clean.is_(None),
+            Photo.meta_clean.is_(False),
+            Photo.phash.is_(None),
+        ),
     )
+
+
+# ---------------------------------------------------------------------------
+# 중복 찾기
+# ---------------------------------------------------------------------------
+#
+# 1) 완전히 같은 파일: 업로드할 때 MD5 로 바로 막음 (GCS 는 MD5 를 메타데이터로 알려줘서 추가 비용 없음)
+#    승인·대기·거절된 사진과 같으면 막고, 본인이 취소한 사진은 다시 올릴 수 있음
+# 2) 비슷한 사진: 이미지 지문 거리가 SIMILAR_MAX_DISTANCE 이하이면 관리자 화면에 '중복 의심'으로 표시
+#    (연사처럼 진짜 다른 사진일 수 있어서 자동으로 막지는 않음)
+
+DUPLICATE_BLOCKING_STATUSES = ("pending", "approved", "rejected")
+
+
+def md5_hex(data: bytes) -> str:
+    return hashlib.md5(data).hexdigest()
+
+
+def gcs_md5_hex(blob) -> Optional[str]:
+    """GCS 객체 메타데이터의 MD5(base64) → hex. 합성 객체 등 MD5가 없으면 None."""
+    value = getattr(blob, "md5_hash", None)
+    if not value:
+        return None
+    try:
+        return base64.b64decode(value).hex()
+    except (ValueError, TypeError):
+        return None
+
+
+def existing_duplicates(md5_values: Iterable[str]) -> dict:
+    """MD5 → 이미 있는 사진의 상태 (막아야 하는 것만)."""
+    values = [v for v in set(md5_values) if v]
+    if not values:
+        return {}
+    rows = (
+        db.session.query(Photo.content_md5, Photo.status)
+        .filter(Photo.content_md5.in_(values), Photo.status.in_(DUPLICATE_BLOCKING_STATUSES))
+        .all()
+    )
+    found = {}
+    for md5, status in rows:
+        # 같은 파일이 여러 상태로 있으면 승인 > 대기 > 거절 순으로 알려줌
+        rank = {"approved": 0, "pending": 1, "rejected": 2}
+        if md5 not in found or rank[status] < rank[found[md5]]:
+            found[md5] = status
+    return found
+
+
+def duplicate_reason(status: str) -> str:
+    return {
+        "approved": "이미 아카이브에 올라온 사진이에요.",
+        "pending": "이미 올라와서 승인을 기다리는 사진이에요.",
+        "rejected": "이전에 거절된 사진과 같은 파일이에요.",
+    }.get(status, "이미 올라온 사진이에요.")
+
+
+def find_similar(targets: Iterable[Photo], limit: int = 6) -> dict:
+    """사진별로 비슷한 사진 목록: {photo_id: [{"photo": Photo, "distance": int, "exact": bool}, ...]}
+
+    비교 대상은 승인·대기 중인 사진 전체. 지문은 64비트라 수만 장까지는 파이썬으로 충분히 빠르다.
+    """
+    targets = [t for t in targets if t.phash or t.content_md5]
+    if not targets:
+        return {}
+    threshold = app.config["SIMILAR_MAX_DISTANCE"]
+    rows = (
+        db.session.query(Photo.id, Photo.phash, Photo.content_md5)
+        .filter(Photo.status.in_(("pending", "approved")), or_(Photo.phash.isnot(None), Photo.content_md5.isnot(None)))
+        .all()
+    )
+    pool = [(rid, int(ph, 16) if ph else None, md5) for rid, ph, md5 in rows]
+
+    matches = {}
+    for target in targets:
+        target_hash = int(target.phash, 16) if target.phash else None
+        found = []
+        for rid, h, md5 in pool:
+            if rid == target.id:
+                continue
+            if target.content_md5 and md5 == target.content_md5:
+                found.append((0, True, rid))
+            elif target_hash is not None and h is not None:
+                distance = (target_hash ^ h).bit_count()
+                if distance <= threshold:
+                    found.append((distance, False, rid))
+        if found:
+            found.sort(key=lambda item: (not item[1], item[0], item[2]))
+            matches[target.id] = found[:limit]
+
+    ids = {rid for found in matches.values() for _, _, rid in found}
+    photos = {p.id: p for p in Photo.query.filter(Photo.id.in_(ids)).all()} if ids else {}
+    return {
+        pid: [{"photo": photos[rid], "distance": d, "exact": exact} for d, exact, rid in found if rid in photos]
+        for pid, found in matches.items()
+    }
 
 
 def failed_processing_query():
@@ -966,9 +1083,18 @@ def admin_pending():
                 group["total_count"] += len(photos)
         organized_photos.append(group)
 
+    similar = find_similar(pending_photos)
+    # '중복 의심만 선택'으로 고를 사진: 이미 승인된 사진과 겹치거나, 먼저 올라온 대기 사진과 겹치는 것
+    # (서로 겹치는 대기 사진 둘을 한꺼번에 거절하지 않도록 먼저 올라온 쪽은 남김)
+    auto_select = {
+        pid for pid, found in similar.items()
+        if any(m["photo"].status == "approved" or m["photo"].id < pid for m in found)
+    }
     return render_template(
         "admin_pending.html",
         organized_photos=organized_photos,
+        similar=similar,
+        auto_select=auto_select,
         total_count=len(pending_photos),
         user=current_user(),
         processing_pending=pending_processing_query().count(),
@@ -1470,6 +1596,7 @@ def api_upload_complete():
     lim = limits()
     today_count, today_size = get_today_usage(user)
     seen_paths = set()
+    seen_md5 = set()
     accepted, rejected = [], []
 
     for token in tokens:
@@ -1498,6 +1625,7 @@ def api_upload_complete():
             continue
 
         size = int(blob.size or 0)
+        content_md5 = gcs_md5_hex(blob)
         reason = None
         try:
             head = blob.download_as_bytes(start=0, end=SNIFF_BYTES - 1)
@@ -1506,6 +1634,10 @@ def api_upload_complete():
             head = b""
         if not is_allowed_image_type(blob.content_type) or not is_supported_content(head):
             reason = unsupported_reason(sniff_image_format(head), name, blob.content_type or "")
+        elif content_md5 and content_md5 in seen_md5:
+            reason = "같은 사진을 두 번 골랐어요."
+        elif content_md5 and content_md5 in (dupes := existing_duplicates([content_md5])):
+            reason = duplicate_reason(dupes[content_md5])
         elif not user.is_admin:
             if size > lim["max_file_bytes"]:
                 reason = f"파일 크기가 {app.config['MAX_FILE_MB']}MB를 초과합니다."
@@ -1518,6 +1650,8 @@ def api_upload_complete():
             rejected.append({"filename": name, "reason": reason})
             continue
 
+        if content_md5:
+            seen_md5.add(content_md5)
         today_count += 1
         today_size += size
         accepted.append(Photo(
@@ -1529,6 +1663,7 @@ def api_upload_complete():
             tags=normalize_tags(payload.get("g")),
             status="pending",
             file_size=size,
+            content_md5=content_md5,
         ))
 
     if accepted:
@@ -1580,6 +1715,22 @@ def api_upload():
             return json_error(f"{reason} ({f.filename})", error_type="invalid_type")
         file_items.append((f.filename, data, SNIFFED_MIME_TYPES[fmt]))
 
+    # 완전히 같은 파일은 빼고 나머지만 올림
+    dupes = existing_duplicates(md5_hex(d) for _, d, _ in file_items)
+    skipped, unique_items, seen_md5 = [], [], set()
+    for name, data, content_type in file_items:
+        digest = md5_hex(data)
+        if digest in dupes:
+            skipped.append({"filename": name, "reason": duplicate_reason(dupes[digest])})
+        elif digest in seen_md5:
+            skipped.append({"filename": name, "reason": "같은 사진을 두 번 골랐어요."})
+        else:
+            seen_md5.add(digest)
+            unique_items.append((name, data, content_type))
+    if not unique_items:
+        return json_error(skipped[0]["reason"], error_type="duplicate", rejected=skipped)
+    file_items = unique_items
+
     error = quota_error(
         user, get_today_usage(user), [len(d) for _, d, _ in file_items], [n for n, _, _ in file_items]
     )
@@ -1605,6 +1756,7 @@ def api_upload():
                 tags=tags,
                 status="pending",
                 file_size=len(data),
+                content_md5=md5_hex(data),
             ))
         db.session.add_all(new_photos)
         db.session.commit()
@@ -1617,11 +1769,10 @@ def api_upload():
 
     safe_process_photos(new_photos, data_by_path=data_by_path)
 
-    return jsonify({
-        "success": True,
-        "message": f"{len(file_items)}개의 파일이 업로드되었습니다.",
-        "count": len(file_items),
-    })
+    message = f"{len(file_items)}개의 파일이 업로드되었습니다."
+    if skipped:
+        message += f" ({len(skipped)}개는 이미 올라온 사진이라 제외했어요)"
+    return jsonify({"success": True, "message": message, "count": len(file_items), "rejected": skipped})
 
 
 @app.errorhandler(413)

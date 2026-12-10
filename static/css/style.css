@@ -2519,6 +2519,68 @@ h1.iu-title {
 }
 .cancel-upload-btn:hover { background: rgba(229, 115, 115, 0.12); }
 
+/* 관리자: 중복 의심 */
+.duplicate-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  background: rgba(239, 83, 80, 0.1);
+  border-color: rgba(239, 83, 80, 0.35);
+}
+.duplicate-summary strong { color: #ef5350; }
+.duplicate-summary small {
+  display: block;
+  margin-top: 4px;
+  color: var(--text-gray, #888);
+  font-size: 13px;
+}
+.admin-photo-card.is-duplicate { box-shadow: 0 0 0 2px rgba(239, 83, 80, 0.7); }
+.dup-box {
+  margin: 10px 0 4px;
+  padding: 10px;
+  border-radius: 10px;
+  background: rgba(239, 83, 80, 0.08);
+  cursor: default;
+}
+.dup-title {
+  margin-bottom: 8px;
+  font-size: 12px;
+  font-weight: 700;
+  color: #ef5350;
+}
+.dup-list {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+}
+.dup-item {
+  position: relative;
+  flex: 0 0 64px;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: zoom-in;
+}
+.dup-item img {
+  width: 64px;
+  height: 64px;
+  object-fit: cover;
+  border-radius: 6px;
+}
+.dup-tag,
+.dup-status {
+  display: block;
+  margin-top: 3px;
+  font-size: 10px;
+  line-height: 1.2;
+  text-align: center;
+  color: var(--text-gray, #888);
+}
+.dup-tag { font-weight: 700; color: #ffb74d; }
+.dup-tag.exact { color: #ef5350; }
+
 /* 관리자: 승인 대기 / 승인된 사진 탭 */
 .admin-subnav {
   display: flex;
