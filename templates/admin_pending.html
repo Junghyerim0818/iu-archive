@@ -6,6 +6,11 @@
     <p>업로드된 사진을 검토하고 승인 또는 거절하세요</p>
   </div>
 
+  <div class="admin-subnav">
+    <a href="{{ url_for('admin_pending') }}" class="active">승인 대기</a>
+    <a href="{{ url_for('admin_photos') }}">승인된 사진</a>
+  </div>
+
   {% if processing_pending or processing_failed %}
     <!-- 예전 사진 정리 백필: 썸네일 생성 + 원본의 위치 정보(GPS) 제거 + HEIC→JPG -->
     <div class="pending-count derivatives-backfill" id="derivativesBackfill">

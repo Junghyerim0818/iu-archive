@@ -740,3 +740,150 @@ def test_backfill_cleans_old_photos_and_can_retry_failed(app_module, client, tmp
         photo = app_module.db.session.get(app_module.Photo, failed)
         assert photo.meta_clean and photo.thumb_path
     assert pid
+
+
+# --- 업로드 취소 / 관리자 사진 삭제 ---------------------------------------------
+
+
+def _local_photo(app_module, tmp_path, user_id, status="pending", name="p.jpg"):
+    pid = add_photo(app_module, user_id, status=status, relative_path=f"2024-05-01/{name}")
+    write_local(tmp_path, f"2024-05-01/{name}", real_jpeg((400, 300)))
+    return pid
+
+
+def test_owner_can_cancel_pending_upload_and_quota_still_counts(app_module, client, tmp_path):
+    import io
+
+    app_module.app.config["DAILY_UPLOAD_LIMIT"] = 1
+    uid = make_user(app_module)
+    login(client, uid)
+    resp = client.post(
+        "/api/upload",
+        data={"photos": (io.BytesIO(real_jpeg((400, 300))), "a.jpg", "image/jpeg")},
+        headers={"X-CSRF-Token": CSRF},
+        content_type="multipart/form-data",
+    )
+    assert resp.status_code == 200
+    with app_module.app.app_context():
+        photo = app_module.Photo.query.one()
+        pid, original, thumb = photo.id, photo.relative_path, photo.thumb_path
+
+    resp = client.post(f"/photos/{pid}/cancel", data={"csrf_token": CSRF})
+    assert resp.status_code == 302
+    with app_module.app.app_context():
+        photo = app_module.db.session.get(app_module.Photo, pid)
+        assert photo.status == "cancelled"
+        assert photo.thumb_path is None
+    assert not (tmp_path / "uploads" / original).exists()
+    assert not (tmp_path / "uploads" / thumb).exists()
+    assert client.get(f"/photos/{pid}/thumb").status_code == 404
+
+    # 취소해도 오늘 한도는 그대로 (올리고 취소하기 반복으로 한도 우회 불가)
+    resp = client.post(
+        "/api/upload",
+        data={"photos": (io.BytesIO(real_jpeg((400, 300))), "b.jpg", "image/jpeg")},
+        headers={"X-CSRF-Token": CSRF},
+        content_type="multipart/form-data",
+    )
+    assert resp.status_code == 400
+    assert resp.get_json()["error_type"] == "file_limit_exceeded"
+
+    html = client.get("/profile").get_data(as_text=True)
+    assert "취소됨" in html
+
+
+def test_cancel_rules(app_module, client, tmp_path):
+    owner = make_user(app_module, "owner@example.com")
+    other = make_user(app_module, "other@example.com")
+    pending = _local_photo(app_module, tmp_path, owner, "pending", "p.jpg")
+    approved = _local_photo(app_module, tmp_path, owner, "approved", "a.jpg")
+
+    login(client, other)
+    assert client.post(f"/photos/{pending}/cancel", data={"csrf_token": CSRF}).status_code == 404
+
+    login(client, owner)
+    # CSRF 토큰 없이는 거부
+    client.post(f"/photos/{pending}/cancel")
+    # 승인된 사진은 본인도 취소 불가 (관리자만 삭제)
+    resp = client.post(f"/photos/{approved}/cancel", headers={"X-CSRF-Token": CSRF, "X-Requested-With": "XMLHttpRequest"})
+    assert resp.status_code == 409
+    with app_module.app.app_context():
+        assert app_module.db.session.get(app_module.Photo, pending).status == "pending"
+        assert app_module.db.session.get(app_module.Photo, approved).status == "approved"
+
+    html = client.get("/profile").get_data(as_text=True)
+    assert html.count('class="cancel-upload-form"') == 1
+
+
+def test_admin_can_delete_approved_photos(app_module, client, tmp_path):
+    admin = make_user(app_module, "admin@example.com", is_admin=True)
+    a = _local_photo(app_module, tmp_path, admin, "approved", "a.jpg")
+    b = _local_photo(app_module, tmp_path, admin, "approved", "b.jpg")
+    keep = _local_photo(app_module, tmp_path, admin, "approved", "c.jpg")
+    login(client, admin)
+    assert client.get(f"/photos/{a}/thumb").status_code == 200  # 썸네일 생성
+    with app_module.app.app_context():
+        thumb = app_module.db.session.get(app_module.Photo, a).thumb_path
+
+    resp = client.post("/admin/photos/delete", data={"photo_ids": f"{a},{b}", "csrf_token": CSRF})
+    assert resp.status_code == 302
+    with app_module.app.app_context():
+        assert app_module.db.session.get(app_module.Photo, a) is None
+        assert app_module.db.session.get(app_module.Photo, b) is None
+        assert app_module.db.session.get(app_module.Photo, keep) is not None
+    assert not (tmp_path / "uploads/2024-05-01/a.jpg").exists()
+    assert not (tmp_path / "uploads" / thumb).exists()
+    assert (tmp_path / "uploads/2024-05-01/c.jpg").exists()
+    assert client.get(f"/photos/{a}/thumb").status_code == 404
+    ids = {p["id"] for p in client.get("/api/archive/photos?sort=date").get_json()["photos"]}
+    assert ids == {keep}
+
+
+def test_admin_photo_routes_require_admin_and_csrf(app_module, client, tmp_path):
+    user = make_user(app_module)
+    pid = _local_photo(app_module, tmp_path, user, "approved")
+    login(client, user)
+    assert client.get("/admin/photos").status_code == 302  # 관리자 아님 → 홈으로
+    client.post("/admin/photos/delete", data={"photo_ids": str(pid), "csrf_token": CSRF})
+    with app_module.app.app_context():
+        assert app_module.db.session.get(app_module.Photo, pid) is not None
+
+    admin = make_user(app_module, "admin@example.com", is_admin=True)
+    login(client, admin)
+    client.post("/admin/photos/delete", data={"photo_ids": str(pid)})  # CSRF 없음
+    with app_module.app.app_context():
+        assert app_module.db.session.get(app_module.Photo, pid) is not None
+
+
+def test_admin_photos_page_search_and_pagination(app_module, client, tmp_path):
+    admin = make_user(app_module, "admin@example.com", is_admin=True)
+    add_photo(app_module, admin, event_name="콘서트 50%")
+    add_photo(app_module, admin, event_name="팬미팅", tags="IU")
+    add_photo(app_module, admin, status="pending", event_name="콘서트 대기")
+    login(client, admin)
+
+    html = client.get("/admin/photos").get_data(as_text=True)
+    assert "승인된 사진: <strong>2개</strong>" in html
+    html = client.get("/admin/photos?q=콘서트").get_data(as_text=True)
+    assert "<strong>1개</strong>" in html and "콘서트 50%" in html and "콘서트 대기" not in html
+    html = client.get("/admin/photos?q=%25").get_data(as_text=True)  # LIKE 와일드카드는 글자로 취급
+    assert "<strong>1개</strong>" in html
+
+    app_module.ADMIN_PHOTOS_PER_PAGE = 1
+    html = client.get("/admin/photos?page=99").get_data(as_text=True)
+    assert "2 / 2" in html
+
+
+def test_thumb_url_changes_with_photo_and_cdn_cache_is_short(app_module, client, tmp_path):
+    uid = make_user(app_module)
+    pid = _local_photo(app_module, tmp_path, uid, "approved")
+    url = client.get("/api/archive/photos?sort=date").get_json()["photos"][0]["thumb_url"]
+    assert url.startswith(f"/photos/{pid}/thumb?v=1.")
+    resp = client.get(url)
+    assert "s-maxage=86400" in resp.headers["Cache-Control"]
+    # 같은 번호라도 사진(원본 경로)이 바뀌면 주소가 달라져서 예전 캐시를 쓰지 않음
+    with app_module.app.test_request_context():
+        photo = app_module.db.session.get(app_module.Photo, pid)
+        old = app_module.variant_url(photo, "thumb")
+        photo.relative_path = "2024-05-01/other.jpg"
+        assert app_module.variant_url(photo, "thumb") != old

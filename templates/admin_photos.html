@@ -1,0 +1,151 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="admin-container">
+  <div class="admin-header">
+    <h1>승인된 사진 관리</h1>
+    <p>잘못 승인했거나 신고가 들어온 사진을 찾아서 삭제하세요. 삭제하면 원본과 썸네일이 모두 지워지고 되돌릴 수 없어요.</p>
+  </div>
+
+  <div class="admin-subnav">
+    <a href="{{ url_for('admin_pending') }}">승인 대기</a>
+    <a href="{{ url_for('admin_photos') }}" class="active">승인된 사진</a>
+  </div>
+
+  <form method="get" action="{{ url_for('admin_photos') }}" class="admin-search">
+    <input type="search" name="q" value="{{ q }}" placeholder="행사명, 태그, 파일명으로 찾기" maxlength="50">
+    <button type="submit" class="btn btn-primary">검색</button>
+    {% if q %}<a href="{{ url_for('admin_photos') }}" class="admin-search-clear">초기화</a>{% endif %}
+  </form>
+
+  <div class="pending-count">
+    <span>{% if q %}"{{ q }}" 검색 결과{% else %}승인된 사진{% endif %}: <strong>{{ total }}개</strong></span>
+  </div>
+
+  {% if photos %}
+    <!-- 일괄 삭제 -->
+    <div class="admin-batch-actions" id="batchActions" style="display: none;">
+      <div class="batch-actions-info">
+        <span id="selectedCount">0</span>개 선택됨
+      </div>
+      <div class="batch-actions-buttons">
+        <form method="post" action="{{ url_for('admin_photos_delete') }}" id="batchDeleteForm" style="display: inline;">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <input type="hidden" name="photo_ids" id="batchDeleteIds" value="">
+          <input type="hidden" name="q" value="{{ q }}">
+          <input type="hidden" name="page" value="{{ page }}">
+          <button type="submit" class="batch-action-btn batch-reject-btn">선택한 사진 삭제</button>
+        </form>
+        <button type="button" class="batch-action-btn batch-cancel-btn" onclick="clearSelection()">선택 취소</button>
+      </div>
+    </div>
+
+    <div class="admin-photos-grid admin-photos-grid-flat">
+      {% for photo in photos %}
+        {% set uploader = uploaders.get(photo.user_id) %}
+        <div class="admin-photo-card" data-photo-id="{{ photo.id }}" onclick="togglePhotoSelection({{ photo.id }})">
+          <div class="photo-checkbox-wrapper" onclick="event.stopPropagation()">
+            <input type="checkbox" class="photo-checkbox" id="photo_{{ photo.id }}" value="{{ photo.id }}" onchange="updateSelection()">
+            <label for="photo_{{ photo.id }}" class="photo-checkbox-label" onclick="event.stopPropagation()"></label>
+          </div>
+          <button type="button" class="photo-zoom-btn" data-src="{{ display_url(photo) }}" data-alt="{{ photo.event_name or '' }}" title="확대 보기">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="11" cy="11" r="8"></circle>
+              <path d="m21 21-4.35-4.35"></path>
+            </svg>
+          </button>
+          <div class="admin-photo-thumbnail">
+            <img src="{{ thumb_url(photo) }}" alt="{{ photo.event_name }}" loading="lazy" decoding="async">
+          </div>
+          <div class="admin-photo-info">
+            <div class="photo-info-row">
+              <span class="info-label">행사명</span>
+              <span class="info-value">{{ photo.event_name or '기타' }}</span>
+            </div>
+            <div class="photo-info-row">
+              <span class="info-label">촬영일</span>
+              <span class="info-value">{{ photo.taken_date }}</span>
+            </div>
+            <div class="photo-info-row">
+              <span class="info-label">올린 사람</span>
+              <span class="info-value">{{ (uploader.name or uploader.email) if uploader else '알 수 없음' }}</span>
+            </div>
+            <div class="photo-info-row">
+              <span class="info-label">다운로드</span>
+              <span class="info-value">{{ photo.download_count or 0 }}회</span>
+            </div>
+            <form method="post" action="{{ url_for('admin_photos_delete') }}" class="admin-photo-actions single-delete-form" onclick="event.stopPropagation()">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <input type="hidden" name="photo_ids" value="{{ photo.id }}">
+              <input type="hidden" name="q" value="{{ q }}">
+              <input type="hidden" name="page" value="{{ page }}">
+              <button type="submit" class="action-btn reject-btn">삭제</button>
+            </form>
+          </div>
+        </div>
+      {% endfor %}
+    </div>
+
+    {% if pages > 1 %}
+      <nav class="admin-pagination" aria-label="페이지">
+        {% if page > 1 %}
+          <a href="{{ url_for('admin_photos', q=q or None, page=page - 1) }}">‹ 이전</a>
+        {% endif %}
+        <span>{{ page }} / {{ pages }}</span>
+        {% if page < pages %}
+          <a href="{{ url_for('admin_photos', q=q or None, page=page + 1) }}">다음 ›</a>
+        {% endif %}
+      </nav>
+    {% endif %}
+  {% else %}
+    <div class="empty-state">
+      <p>{% if q %}검색 결과가 없습니다.{% else %}승인된 사진이 없습니다.{% endif %}</p>
+    </div>
+  {% endif %}
+</div>
+
+<script>
+function togglePhotoSelection(photoId) {
+  const checkbox = document.getElementById('photo_' + photoId);
+  if (checkbox) {
+    checkbox.checked = !checkbox.checked;
+    updateSelection();
+  }
+}
+
+function updateSelection() {
+  const selectedIds = Array.from(document.querySelectorAll('.photo-checkbox:checked')).map(cb => cb.value);
+  document.getElementById('batchActions').style.display = selectedIds.length ? 'flex' : 'none';
+  document.getElementById('selectedCount').textContent = selectedIds.length;
+  document.getElementById('batchDeleteIds').value = selectedIds.join(',');
+  document.querySelectorAll('.admin-photo-card').forEach(card => {
+    const checkbox = card.querySelector('.photo-checkbox');
+    card.classList.toggle('selected', Boolean(checkbox && checkbox.checked));
+  });
+}
+
+function clearSelection() {
+  document.querySelectorAll('.photo-checkbox').forEach(cb => { cb.checked = false; });
+  updateSelection();
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+  document.querySelectorAll('.photo-zoom-btn').forEach(btn => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      openImageModal(btn.dataset.src, btn.dataset.alt);
+    });
+  });
+
+  document.getElementById('batchDeleteForm')?.addEventListener('submit', (e) => {
+    const count = document.getElementById('selectedCount').textContent;
+    if (!confirm(`선택한 ${count}개의 사진을 삭제할까요?\n원본과 썸네일이 모두 지워지고 되돌릴 수 없어요.`)) e.preventDefault();
+  });
+
+  document.querySelectorAll('.single-delete-form').forEach(form => {
+    form.addEventListener('submit', (e) => {
+      if (!confirm('이 사진을 삭제할까요?\n원본과 썸네일이 모두 지워지고 되돌릴 수 없어요.')) e.preventDefault();
+    });
+  });
+});
+</script>
+{% endblock %}

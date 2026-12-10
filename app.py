@@ -1,5 +1,7 @@
+import hashlib
 import hmac
 import json
+import math
 import os
 import random
 import re
@@ -442,13 +444,39 @@ def delete_file(relative_path: str) -> bool:
         return False
 
 
-def reject_photo(photo: Photo) -> bool:
+# 파일이 지워져 더 이상 보여줄 수 없는 상태. 기록(행)은 하루 업로드 한도 계산을 위해 남긴다.
+DISCARDED_STATUSES = ("rejected", "cancelled")
+
+
+def is_discarded(photo: Photo) -> bool:
+    return photo.status in DISCARDED_STATUSES
+
+
+def delete_photo_files(photo: Photo) -> bool:
+    """원본과 파생 이미지를 스토리지에서 지움. 모두 성공(또는 이미 없음)이면 True."""
     ok = delete_file(photo.relative_path)
     for path in (photo.thumb_path, photo.display_path):
         if path:
-            delete_file(path)
+            ok = delete_file(path) and ok
     photo.thumb_path = photo.display_path = None
-    photo.status = "rejected"
+    return ok
+
+
+def discard_photo(photo: Photo, status: str) -> bool:
+    """파일은 지우고 기록은 status(거절/취소)로 남김."""
+    ok = delete_photo_files(photo)
+    photo.status = status
+    return ok
+
+
+def reject_photo(photo: Photo) -> bool:
+    return discard_photo(photo, "rejected")
+
+
+def remove_photo(photo: Photo) -> bool:
+    """관리자 삭제: 파일과 기록을 모두 지움."""
+    ok = delete_photo_files(photo)
+    db.session.delete(photo)
     return ok
 
 
@@ -458,11 +486,14 @@ def reject_photo(photo: Photo) -> bool:
 #
 # - 업로드 완료·승인 시점에 시간 예산(DERIVATIVE_TIME_BUDGET) 안에서 생성
 # - 못 만든 건 /photos/<id>/thumb 를 처음 요청할 때 생성 (예전 사진도 자동으로 채워짐)
-# - 승인된 사진의 파생 이미지는 고정 URL + `Cache-Control: public, immutable` 로 내려가
-#   Vercel CDN과 브라우저에 캐시됨 → 함수 호출/GCS 전송은 사진당 사실상 한 번
+# - 승인된 사진의 파생 이미지는 고정 URL + `Cache-Control: public` 로 내려가 CDN과 브라우저에 캐시됨
+#   · 브라우저: 1년 (immutable)
+#   · CDN(Vercel): 하루. 관리자가 사진을 삭제하면 늦어도 하루 안에 CDN에서도 사라짐
+#     (바로 지워야 하면 Vercel 에서 재배포하면 CDN 캐시가 비워짐)
+# - URL 에는 원본 경로에서 만든 짧은 해시가 들어가서, 같은 번호의 사진이 바뀌어도 예전 캐시를 쓰지 않음
 
 VARIANT_COLUMNS = {"thumb": "thumb_path", "display": "display_path"}
-PUBLIC_IMMUTABLE = "public, max-age=31536000, s-maxage=31536000, immutable"
+PUBLIC_IMMUTABLE = "public, max-age=31536000, s-maxage=86400, immutable"
 _derive_executor = ThreadPoolExecutor(max_workers=app.config["DERIVATIVE_WORKERS"])
 
 
@@ -531,7 +562,7 @@ def _process_job(relative_path: str, data: Optional[bytes], clean: bool, derive:
 
 def needs_processing(photo: Photo) -> bool:
     """썸네일이 없거나 원본 메타데이터가 아직 정리되지 않은 사진."""
-    if photo.status == "rejected" or photo.derive_failed:
+    if is_discarded(photo) or photo.derive_failed:
         return False
     return not photo.thumb_path or not photo.meta_clean
 
@@ -615,22 +646,23 @@ def original_not_ready(photo: Photo):
 
 
 def variant_url(photo: Photo, kind: str) -> str:
-    if photo.status == "rejected":
+    if is_discarded(photo):
         return REJECTED_PLACEHOLDER
-    return url_for("photo_variant", photo_id=photo.id, kind=kind, v=DERIVATIVE_VERSION)
+    digest = hashlib.sha1(photo.relative_path.encode("utf-8")).hexdigest()[:8]
+    return url_for("photo_variant", photo_id=photo.id, kind=kind, v=f"{DERIVATIVE_VERSION}.{digest}")
 
 
 def pending_processing_query():
     """needs_processing()과 같은 조건의 쿼리 (백필용)."""
     return Photo.query.filter(
-        Photo.status != "rejected",
+        Photo.status.notin_(DISCARDED_STATUSES),
         or_(Photo.derive_failed.is_(None), Photo.derive_failed.is_(False)),
         or_(Photo.thumb_path.is_(None), Photo.meta_clean.is_(None), Photo.meta_clean.is_(False)),
     )
 
 
 def failed_processing_query():
-    return Photo.query.filter(Photo.derive_failed.is_(True), Photo.status != "rejected")
+    return Photo.query.filter(Photo.derive_failed.is_(True), Photo.status.notin_(DISCARDED_STATUSES))
 
 
 def signed_url(relative_path: str, method: str = "GET", **kwargs) -> str:
@@ -692,7 +724,7 @@ def admin_required(fn):
 
 
 def can_view_photo(photo: Optional[Photo], user: Optional[User]) -> bool:
-    if photo is None or photo.status == "rejected":
+    if photo is None or is_discarded(photo):
         return False
     if photo.status == "approved":
         return True
@@ -980,6 +1012,93 @@ def backfill_derivatives_command():
             break
 
 
+ADMIN_PHOTOS_PER_PAGE = 48
+
+
+@app.route("/admin/photos")
+@admin_required
+def admin_photos():
+    """승인된 사진 관리: 검색, 페이지, 삭제."""
+    q = (request.args.get("q") or "").strip()[:50]
+    query = Photo.query.filter(Photo.status == "approved")
+    if q:
+        like = f"%{escape_like(q)}%"
+        query = query.filter(or_(
+            Photo.event_name.ilike(like, escape="\\"),
+            Photo.tags.ilike(like, escape="\\"),
+            Photo.original_name.ilike(like, escape="\\"),
+        ))
+    total = query.count()
+    pages = max(1, math.ceil(total / ADMIN_PHOTOS_PER_PAGE))
+    page = min(max(request.args.get("page", 1, type=int) or 1, 1), pages)
+    photos = (
+        query.order_by(Photo.created_at.desc(), Photo.id.desc())
+        .offset((page - 1) * ADMIN_PHOTOS_PER_PAGE)
+        .limit(ADMIN_PHOTOS_PER_PAGE)
+        .all()
+    )
+    uploader_ids = {p.user_id for p in photos}
+    uploaders = {u.id: u for u in User.query.filter(User.id.in_(uploader_ids)).all()} if uploader_ids else {}
+    return render_template(
+        "admin_photos.html",
+        user=current_user(),
+        photos=photos,
+        uploaders=uploaders,
+        q=q,
+        page=page,
+        pages=pages,
+        total=total,
+    )
+
+
+@app.route("/admin/photos/delete", methods=["POST"])
+@admin_required
+def admin_photos_delete():
+    """사진 완전 삭제 (원본·파생 이미지·기록). 승인 후 실수했거나 신고가 들어온 경우."""
+    back = url_for(
+        "admin_photos",
+        q=request.form.get("q") or None,
+        page=request.form.get("page", type=int) or None,
+    )
+    photo_ids = parse_id_list(request.form.get("photo_ids", "").split(","))
+    photos = Photo.query.filter(Photo.id.in_(photo_ids)).all() if photo_ids else []
+    if not photos:
+        flash("삭제할 사진을 찾을 수 없습니다.", "error")
+        return redirect(back)
+
+    failed = sum(0 if remove_photo(photo) else 1 for photo in photos)
+    db.session.commit()
+    flash(f"{len(photos)}개의 사진을 삭제했습니다.", "success")
+    if failed:
+        flash(f"{failed}개 사진은 스토리지 파일 일부를 지우지 못했습니다. 로그를 확인해주세요.", "error")
+    return redirect(back)
+
+
+@app.route("/photos/<int:photo_id>/cancel", methods=["POST"])
+@login_required
+def cancel_upload(photo_id):
+    """본인이 올린 승인 대기 사진 취소. 파일은 지우고 기록은 '취소됨'으로 남김 (하루 한도 우회 방지)."""
+    user = current_user()
+    photo = db.session.get(Photo, photo_id)
+    if photo is None or photo.user_id != user.id:
+        if wants_json():
+            return json_error("사진을 찾을 수 없습니다.", 404)
+        abort(404)
+    if photo.status != "pending":
+        message = "승인 대기 중인 사진만 취소할 수 있어요."
+        if wants_json():
+            return json_error(message, 409)
+        flash(message, "error")
+        return redirect(url_for("profile"))
+
+    discard_photo(photo, "cancelled")
+    db.session.commit()
+    if wants_json():
+        return jsonify({"success": True})
+    flash("업로드를 취소했습니다.", "success")
+    return redirect(url_for("profile"))
+
+
 def to_local_date(value: Optional[datetime]) -> date:
     if not value:
         return local_today()
@@ -1062,7 +1181,7 @@ def photo_variant(photo_id, kind):
     (세션을 읽으면 Flask가 `Vary: Cookie`를 붙여 CDN이 사용자마다 따로 캐시하게 됨)
     """
     photo = db.session.get(Photo, photo_id)
-    if photo is None or photo.status == "rejected":
+    if photo is None or is_discarded(photo):
         abort(404)
     is_public = photo.status == "approved"
     if not is_public and not can_view_photo(photo, current_user()):

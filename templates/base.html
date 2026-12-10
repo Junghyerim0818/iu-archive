@@ -112,7 +112,7 @@
         <line x1="5" y1="12" x2="19" y2="12"></line>
       </svg>
     </a>
-    {% elif request.endpoint in ['upload', 'admin_pending'] %}
+    {% elif request.endpoint in ['upload', 'admin_pending', 'admin_photos'] %}
     <!-- 업로드/관리자 승인 페이지: 아카이브 보러가기 버튼 -->
     <a href="{{ url_for('archive') }}" class="upload-archive-btn" title="아카이브 보러가기">
       <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -157,6 +157,9 @@
       {% if user.is_admin %}
       <a href="{{ url_for('admin_pending') }}" class="profile-menu-item {% if request.endpoint == 'admin_pending' %}active{% endif %}">
         승인 관리
+      </a>
+      <a href="{{ url_for('admin_photos') }}" class="profile-menu-item {% if request.endpoint == 'admin_photos' %}active{% endif %}">
+        사진 관리
       </a>
       {% endif %}
       <a href="{{ url_for('logout') }}" class="profile-menu-item">

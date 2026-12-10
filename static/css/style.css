@@ -2494,6 +2494,93 @@ h1.iu-title {
   color: #e57373;
 }
 
+.status-badge.cancelled {
+  background: rgba(160, 160, 160, 0.2);
+  color: #a0a0a0;
+}
+
+/* 업로드 취소 (프로필) */
+.photo-status {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+}
+.cancel-upload-form { margin: 0; }
+.cancel-upload-btn {
+  padding: 5px 12px;
+  border: 1px solid rgba(229, 115, 115, 0.5);
+  border-radius: 10px;
+  background: transparent;
+  color: #e57373;
+  font-size: 12px;
+  font-weight: 600;
+  transition: background 0.2s;
+}
+.cancel-upload-btn:hover { background: rgba(229, 115, 115, 0.12); }
+
+/* 관리자: 승인 대기 / 승인된 사진 탭 */
+.admin-subnav {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 20px;
+}
+.admin-subnav a {
+  padding: 8px 18px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  color: var(--text-gray, #aaa);
+  text-decoration: none;
+  font-size: 14px;
+  font-weight: 600;
+  transition: background 0.2s, color 0.2s;
+}
+.admin-subnav a:hover { color: #fff; }
+.admin-subnav a.active {
+  background: rgba(255, 255, 255, 0.12);
+  color: #fff;
+}
+
+/* 관리자: 사진 검색 */
+.admin-search {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 20px;
+}
+.admin-search input {
+  flex: 1;
+  max-width: 420px;
+  padding: 10px 14px;
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.06);
+  color: inherit;
+  font: inherit;
+}
+.admin-search-clear {
+  color: var(--text-gray, #aaa);
+  font-size: 14px;
+}
+.admin-photos-grid-flat { margin-bottom: 28px; }
+
+/* 관리자: 페이지 이동 */
+.admin-pagination {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 18px;
+  margin: 12px 0 40px;
+  font-size: 15px;
+}
+.admin-pagination a {
+  color: inherit;
+  text-decoration: none;
+  padding: 8px 14px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.15);
+}
+
 .empty-action-btn {
   display: inline-block;
   margin-top: 16px;
