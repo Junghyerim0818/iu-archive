@@ -1,10 +1,10 @@
-{# 아카이브 '날짜별' 보기 목록 (/archive/list, 처음 열 때만 불러옴) #}
+{# 아카이브 '날짜별' 보기 목록 (/archive/list, 처음 열 때만 불러옴) #}{% set en_months = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'] if get_lang() == 'en' else none %}
       {% if years_dict %}
         {% for year, months in years_dict.items()|sort(reverse=True) %}
           <div class="date-accordion">
             <div class="year-item" data-year="{{ year }}">
               <div class="year-header" onclick="toggleYear({{ year }})">
-                <span class="year-title">{{ year }}년</span>
+                <span class="year-title">{{ _('{year}년', year=year) }}</span>
                 <span class="expand-icon">▶</span>
               </div>
               <div class="year-content">
@@ -12,7 +12,7 @@
                   {% for month, days in months.items()|sort(reverse=True) %}
                     <div class="month-item" data-month="{{ year }}-{{ month }}">
                       <div class="month-header" onclick="toggleMonth({{ year }}, {{ month }})">
-                        <span class="month-title">{{ month }}월</span>
+                        <span class="month-title">{{ _('{month}월', month=(en_months[month - 1] if en_months else month)) }}</span>
                         <span class="expand-icon">▶</span>
                       </div>
                       <div class="month-content">
@@ -20,7 +20,7 @@
                           {% for day, photos in days.items()|sort(reverse=True) %}
                             <div class="day-item">
                               <div class="day-header" onclick="toggleDay({{ year }}, {{ month }}, {{ day }})">
-                                <span class="day-title">{{ day }}일 ({{ photos|length }}개)</span>
+                                <span class="day-title">{{ _('{day}일 ({n}개)', day=(en_months[month - 1] ~ ' ' ~ day if en_months else day), n=photos|length) }}</span>
                                 <span class="expand-icon">▶</span>
                               </div>
                               <div class="day-content" style="display: none;">
@@ -28,7 +28,7 @@
                                   <div class="photo-item" data-photo-id="{{ photo.id }}">
                                     <img src="{{ thumb_url(photo) }}" data-full="{{ display_url(photo) }}" alt="{{ photo.event_name }}" loading="lazy" decoding="async">
                                     <div class="photo-info">
-                                      {{ photo.event_name or '기타' }}
+                                      {{ photo.event_name or _('기타') }}
                                     </div>
                                   </div>
                                 {% endfor %}
@@ -46,6 +46,6 @@
         {% endfor %}
       {% else %}
         <div class="empty-state">
-          <p>아직 승인된 사진이 없습니다.</p>
+          <p>{{ _('아직 승인된 사진이 없습니다.') }}</p>
         </div>
       {% endif %}

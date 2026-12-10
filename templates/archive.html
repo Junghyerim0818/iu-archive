@@ -6,12 +6,12 @@
     <!-- 통계 정보 -->
     <div class="archive-stats">
       <div class="archive-stat-item">
-        <span class="stat-label">신규 사진</span>
-        <span class="stat-value">{{ new_count }}개</span>
+        <span class="stat-label">{{ _('신규 사진') }}</span>
+        <span class="stat-value">{{ _('{n}개', n=new_count) }}</span>
       </div>
       <div class="archive-stat-item">
-        <span class="stat-label">총 사진</span>
-        <span class="stat-value">{{ total_count }}개</span>
+        <span class="stat-label">{{ _('총 사진') }}</span>
+        <span class="stat-value">{{ _('{n}개', n=total_count) }}</span>
       </div>
     </div>
 
@@ -24,7 +24,7 @@
           <rect x="3" y="14" width="7" height="7"></rect>
           <rect x="14" y="14" width="7" height="7"></rect>
         </svg>
-        <span>갤러리</span>
+        <span>{{ _('갤러리') }}</span>
       </button>
       <button class="view-toggle-btn" data-view="list" id="listViewBtn">
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -35,14 +35,14 @@
           <line x1="3" y1="12" x2="3.01" y2="12"></line>
           <line x1="3" y1="18" x2="3.01" y2="18"></line>
         </svg>
-        <span>날짜별</span>
+        <span>{{ _('날짜별') }}</span>
       </button>
     </div>
 
     <!-- 태그 필터 드롭다운 -->
     <div class="tag-filter-dropdown" id="tagFilter">
       <button class="tag-filter-dropdown-btn" id="tagFilterBtn" onclick="toggleTagDropdown()">
-        <span class="tag-filter-label">태그</span>
+        <span class="tag-filter-label">{{ _('태그') }}</span>
         <span class="tag-filter-count" id="tagFilterCount" style="display: none;">0</span>
         <svg class="tag-filter-arrow" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
           <polyline points="6 9 12 15 18 9"></polyline>
@@ -52,7 +52,7 @@
         <div class="tag-filter-list" id="tagFilterList">
           <div class="loading-indicator">
             <div class="loading-spinner"></div>
-            <p>태그를 불러오는 중...</p>
+            <p>{{ _('태그를 불러오는 중...') }}</p>
           </div>
         </div>
       </div>
@@ -61,26 +61,26 @@
     <!-- 정렬 드롭다운 -->
     <div class="sort-dropdown" id="sortFilter">
       <button class="sort-dropdown-btn" id="sortFilterBtn" onclick="toggleSortDropdown()">
-        <span class="sort-label" id="sortLabel">정렬</span>
+        <span class="sort-label" id="sortLabel">{{ _('정렬') }}</span>
         <svg class="sort-arrow" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
           <polyline points="6 9 12 15 18 9"></polyline>
         </svg>
       </button>
       <div class="sort-dropdown-menu" id="sortFilterDropdown">
         <button class="sort-option" data-sort="random" onclick="changeSort('random')">
-          <span>랜덤</span>
+          <span>{{ _('랜덤') }}</span>
           <svg class="sort-check" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="display: none;">
             <polyline points="20 6 9 17 4 12"></polyline>
           </svg>
         </button>
         <button class="sort-option" data-sort="date" onclick="changeSort('date')">
-          <span>날짜순</span>
+          <span>{{ _('날짜순') }}</span>
           <svg class="sort-check" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="display: none;">
             <polyline points="20 6 9 17 4 12"></polyline>
           </svg>
         </button>
         <button class="sort-option" data-sort="downloads" onclick="changeSort('downloads')">
-          <span>다운로드순</span>
+          <span>{{ _('다운로드순') }}</span>
           <svg class="sort-check" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="display: none;">
             <polyline points="20 6 9 17 4 12"></polyline>
           </svg>
@@ -97,17 +97,17 @@
       <div class="gallery-container" id="galleryContainer"></div>
       <div class="loading-indicator" id="loadingIndicator" style="display: none;">
         <div class="loading-spinner"></div>
-        <p>사진을 불러오는 중...</p>
+        <p>{{ _('사진을 불러오는 중...') }}</p>
       </div>
       <div class="gallery-empty-state" id="galleryEmptyState" style="display: none;">
-        <p>아직 승인된 사진이 없습니다.</p>
+        <p>{{ _('아직 승인된 사진이 없습니다.') }}</p>
       </div>
     </div>
 
     <!-- 날짜별 리스트 뷰 -->
     <div class="archive-list-view" id="listView" style="display: none;">
       <div class="archive-container">
-      <div id="listViewBody" class="list-view-loading">날짜별 목록을 불러오는 중...</div>
+      <div id="listViewBody" class="list-view-loading">{{ _('날짜별 목록을 불러오는 중...') }}</div>
       </div>
     </div>
   </div>
@@ -158,7 +158,7 @@ function initializeListViewModel() {
         const photoData = {
           id: photoItem.dataset.photoId || `list-${index}`,
           url: img.dataset.full || img.src,
-          event_name: img.alt || '기타'
+          event_name: img.alt || {{ _('기타')|tojson }}
         };
         const photoIndex = listPhotos.length;
         listPhotos.push(photoData);
@@ -200,7 +200,7 @@ function ensureListView() {
       })
       .catch(err => {
         listViewLoaded = null;
-        document.getElementById('listViewBody').textContent = '목록을 불러오지 못했어요. 다시 눌러 주세요.';
+        document.getElementById('listViewBody').textContent = {{ _('목록을 불러오지 못했어요. 다시 눌러 주세요.')|tojson }};
         throw err;
       });
   }
@@ -256,12 +256,16 @@ let longPressTarget = null;
 
 // 날짜 포맷팅 함수
 function formatDate(dateString) {
-  if (!dateString) return '날짜 없음';
+  if (!dateString) return {{ _('날짜 없음')|tojson }};
   const date = new Date(dateString);
+  if (document.documentElement.lang === 'en') {
+    // 영어: "May 1, 2024" ('YYYY-MM-DD' 는 UTC 자정으로 읽히니 UTC 기준으로 표시)
+    return new Intl.DateTimeFormat('en-US', { year: 'numeric', month: 'long', day: 'numeric', timeZone: 'UTC' }).format(date);
+  }
   const year = date.getFullYear();
   const month = String(date.getMonth() + 1).padStart(2, '0');
   const day = String(date.getDate()).padStart(2, '0');
-  return `${year}년 ${month}월 ${day}일`;
+  return fmt({{ _('{year}년 {month}월 {day}일')|tojson }}, { year, month, day });
 }
 
 // 무한 스크롤 갤러리 뷰
@@ -331,13 +335,13 @@ function changeSort(sortType) {
   
   // 정렬 라벨 업데이트
   const sortLabels = {
-    'random': '랜덤',
-    'date': '날짜순',
-    'downloads': '다운로드순'
+    'random': {{ _('랜덤')|tojson }},
+    'date': {{ _('날짜순')|tojson }},
+    'downloads': {{ _('다운로드순')|tojson }}
   };
   const sortLabel = document.getElementById('sortLabel');
   if (sortLabel) {
-    sortLabel.textContent = sortLabels[sortType] || '정렬';
+    sortLabel.textContent = sortLabels[sortType] || {{ _('정렬')|tojson }};
   }
   
   // 정렬 드롭다운 닫기
@@ -378,10 +382,10 @@ function updateTagFilterCount() {
   if (selectedTags.length > 0) {
     tagFilterCount.textContent = selectedTags.length;
     tagFilterCount.style.display = 'inline-block';
-    tagFilterBtn.querySelector('.tag-filter-label').textContent = '태그';
+    tagFilterBtn.querySelector('.tag-filter-label').textContent = {{ _('태그')|tojson }};
   } else {
     tagFilterCount.style.display = 'none';
-    tagFilterBtn.querySelector('.tag-filter-label').textContent = '태그';
+    tagFilterBtn.querySelector('.tag-filter-label').textContent = {{ _('태그')|tojson }};
   }
 }
 
@@ -407,12 +411,12 @@ function loadTags() {
           tagFilterList.appendChild(tagBtn);
         });
       } else {
-        tagFilterList.innerHTML = '<p style="color: var(--text-gray); font-size: 14px;">태그가 없습니다.</p>';
+        tagFilterList.innerHTML = '<p style="color: var(--text-gray); font-size: 14px;">' + {{ _('태그가 없습니다.')|tojson }} + '</p>';
       }
     })
     .catch(error => {
       console.error('Error loading tags:', error);
-      tagFilterList.innerHTML = '<p style="color: var(--text-gray); font-size: 14px;">태그를 불러올 수 없습니다.</p>';
+      tagFilterList.innerHTML = '<p style="color: var(--text-gray); font-size: 14px;">' + {{ _('태그를 불러올 수 없습니다.')|tojson }} + '</p>';
     });
 }
 
@@ -474,8 +478,8 @@ function loadGalleryPhotos() {
         galleryEmptyState.style.display = 'block';
         const emptyText = document.createElement('p');
         emptyText.textContent = selectedTags.length > 0
-          ? `선택한 태그 "${selectedTags.join(', ')}"에 해당하는 사진이 없습니다.`
-          : '아직 승인된 사진이 없습니다.';
+          ? fmt({{ _('선택한 태그 "{tags}"에 해당하는 사진이 없습니다.')|tojson }}, { tags: selectedTags.join(', ') })
+          : {{ _('아직 승인된 사진이 없습니다.')|tojson }};
         galleryEmptyState.replaceChildren(emptyText);
         hasMore = false;
       } else if (data.photos.length > 0) {
@@ -928,7 +932,7 @@ function exitSelectionMode() {
 function updateSelectionCount() {
   const countSpan = document.getElementById('selected-count');
   if (countSpan) {
-    countSpan.textContent = `${selectedPhotoIds.size}개 선택됨`;
+    countSpan.textContent = fmt({{ _('{n}개 선택됨')|tojson }}, { n: selectedPhotoIds.size });
   }
 }
 

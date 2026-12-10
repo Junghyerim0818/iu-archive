@@ -6,24 +6,24 @@
      data-is-admin="{{ 'true' if user.is_admin else 'false' }}"
      data-used-size="{{ today_total_size }}">
   <div class="upload-header">
-    <h1>사진 업로드</h1>
-    <p class="upload-subtitle">아이유 사진을 업로드하고 아카이브에 공유하세요</p>
+    <h1>{{ _('사진 업로드') }}</h1>
+    <p class="upload-subtitle">{{ _('아이유 사진을 업로드하고 아카이브에 공유하세요') }}</p>
   </div>
 
   <div class="upload-stats">
     <div class="card stat-card">
-      <div class="stat-label">오늘 업로드</div>
-      <div class="stat-value">{{ today_count }} / {{ max_files }}장</div>
-      {% if remaining_files != "무제한" %}
+      <div class="stat-label">{{ _('오늘 업로드') }}</div>
+      <div class="stat-value">{{ _('{count} / {max}장', count=today_count, max=max_files) }}</div>
+      {% if not user.is_admin %}
         <div class="stat-progress">
           <div class="progress-bar" style="width: {{ (today_count / max_files * 100)|round }}%"></div>
         </div>
       {% endif %}
     </div>
     <div class="card stat-card">
-      <div class="stat-label">사용 용량</div>
+      <div class="stat-label">{{ _('사용 용량') }}</div>
       <div class="stat-value">{{ "%.1f"|format(used_size_mb) }} / {{ max_size_mb }}MB</div>
-      {% if remaining_size_mb != "무제한" %}
+      {% if not user.is_admin %}
         <div class="stat-progress">
           <div class="progress-bar" style="width: {{ (used_size_mb / max_size_mb * 100)|round }}%"></div>
         </div>
@@ -34,7 +34,7 @@
   <div class="card card-lg upload-form-container">
     <form action="{{ url_for('upload') }}" method="post" enctype="multipart/form-data" class="upload-form">
       <div class="form-group">
-        <label for="taken_date">촬영일</label>
+        <label for="taken_date">{{ _('촬영일') }}</label>
         <input 
           type="date" 
           id="taken_date"
@@ -42,46 +42,46 @@
           value="{{ today }}" 
           required
         >
-        <small>사진이 촬영된 날짜 또는 업로드된 날짜를 선택하세요</small>
+        <small>{{ _('사진이 촬영된 날짜 또는 업로드된 날짜를 선택하세요') }}</small>
       </div>
 
       <div class="form-group">
-        <label for="event_name">사진명</label>
+        <label for="event_name">{{ _('사진명') }}</label>
         <div class="event-name-input-wrapper">
           <input 
             type="text" 
             id="event_name"
             name="event_name" 
             list="event_name_suggestions"
-            placeholder="예: 콘서트, 팬미팅, 공연 등" 
+            placeholder="{{ _('예: 콘서트, 팬미팅, 공연 등') }}" 
             required
             autocomplete="off"
           >
           <datalist id="event_name_suggestions"></datalist>
           <div class="event-name-suggestions" id="eventNameSuggestions" style="display: none;"></div>
         </div>
-        <small>사진이 촬영된 행사나 업로드된 SNS 이름을 입력하세요</small>
+        <small>{{ _('사진이 촬영된 행사나 업로드된 SNS 이름을 입력하세요') }}</small>
       </div>
 
       <div class="form-group">
-        <label for="tags">태그</label>
+        <label for="tags">{{ _('태그') }}</label>
         <div class="tags-input-wrapper">
           <input 
             type="text" 
             id="tags"
             name="tags" 
             list="tags_suggestions"
-            placeholder="예: 콘서트, 팬미팅, 공연, 인스타그램 등 (쉼표로 구분)" 
+            placeholder="{{ _('예: 콘서트, 팬미팅, 공연, 인스타그램 등 (쉼표로 구분)') }}" 
             autocomplete="off"
           >
           <datalist id="tags_suggestions"></datalist>
           <div class="tags-suggestions" id="tagsSuggestions" style="display: none;"></div>
         </div>
-        <small>사진을 분류할 태그를 입력하세요. 쉼표로 구분하여 여러 개 입력할 수 있습니다.</small>
+        <small>{{ _('사진을 분류할 태그를 입력하세요. 쉼표로 구분하여 여러 개 입력할 수 있습니다.') }}</small>
       </div>
 
       <div class="form-group">
-        <label for="photos">사진 파일 (여러 개 선택 가능)</label>
+        <label for="photos">{{ _('사진 파일 (여러 개 선택 가능)') }}</label>
         <div class="file-upload-area" id="fileUploadArea">
           <input 
             type="file" 
@@ -98,13 +98,13 @@
               <polyline points="17 8 12 3 7 8"></polyline>
               <line x1="12" y1="3" x2="12" y2="15"></line>
             </svg>
-            <p>클릭하거나 드래그하여 파일 선택</p>
-            <small>{{ supported_label }}, 여러 파일 선택 가능, 개별 파일 최대 {{ max_file_mb }}MB</small>
+            <p>{{ _('클릭하거나 드래그하여 파일 선택') }}</p>
+            <small>{{ _('{formats}, 여러 파일 선택 가능, 개별 파일 최대 {mb}MB', formats=supported_label, mb=max_file_mb) }}</small>
           </div>
           <div class="file-list" id="fileList" style="display: none;">
             <div class="file-list-header">
-              <span>선택된 파일</span>
-              <button type="button" class="clear-files-btn" onclick="clearFiles()">전체 삭제</button>
+              <span>{{ _('선택된 파일') }}</span>
+              <button type="button" class="clear-files-btn" onclick="clearFiles()">{{ _('전체 삭제') }}</button>
             </div>
             <div id="fileItems"></div>
           </div>
@@ -114,18 +114,18 @@
       <div id="uploadProgress" style="display: none;">
         <div class="upload-progress-container">
           <div class="upload-progress-header">
-            <span>업로드 진행 중...</span>
-            <span id="uploadStatus">대기 중</span>
+            <span>{{ _('업로드 진행 중...') }}</span>
+            <span id="uploadStatus">{{ _('대기 중') }}</span>
           </div>
           <div class="upload-progress-bar">
             <div class="upload-progress-fill" id="progressFill"></div>
           </div>
-          <p class="upload-progress-text">업로드 중입니다. 완료될 때까지 페이지를 벗어나지 마세요.</p>
+          <p class="upload-progress-text">{{ _('업로드 중입니다. 완료될 때까지 페이지를 벗어나지 마세요.') }}</p>
         </div>
       </div>
 
       <button type="button" class="submit-btn" id="submitBtn" onclick="handleUpload()">
-        <span>업로드 시작</span>
+        <span>{{ _('업로드 시작') }}</span>
         <svg class="submit-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
           <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
           <polyline points="17 8 12 3 7 8"></polyline>
@@ -134,7 +134,7 @@
       </button>
 
       <div class="form-note">
-        <p>업로드된 사진은 관리자 승인 후 아카이브에 공개됩니다.</p>
+        <p>{{ _('업로드된 사진은 관리자 승인 후 아카이브에 공개됩니다.') }}</p>
       </div>
     </form>
   </div>
@@ -169,8 +169,8 @@ function filterSupportedImages(files) {
   const unsupported = files.filter(file => !isSupportedImage(file));
   if (unsupported.length > 0) {
     const list = unsupported.map(f => `• ${f.name}`).join('\n');
-    const guide = '{{ supported_label }} 파일만 업로드할 수 있어요.';
-    showAlert(`${unsupported.length}개의 파일은 지원하지 않는 형식이라 제외되었습니다:\n\n${list}\n\n${guide}`, '지원하지 않는 형식', 'warning', true);
+    const guide = {{ _('{formats} 파일만 업로드할 수 있어요.', formats=supported_label)|tojson }};
+    showAlert(`${fmt({{ _('{n}개의 파일은 지원하지 않는 형식이라 제외되었습니다:')|tojson }}, { n: unsupported.length })}\n\n${list}\n\n${guide}`, {{ _('지원하지 않는 형식')|tojson }}, 'warning', true);
   }
   return supported;
 }
@@ -180,7 +180,7 @@ let selectedFiles = [];
 // showToast가 없을 때를 대비한 간단한 폴백
 if (typeof window.showToast !== 'function') {
   window.showToast = function(message, options = {}) {
-    const title = options.title || '알림';
+    const title = options.title || {{ _('알림')|tojson }};
     const type = options.type || 'info';
     if (typeof showAlert === 'function') {
       showAlert(message, title, type);
@@ -206,7 +206,7 @@ function updateUploadStats(todayCount, usedSize, maxFiles = 20, maxSizeMB = 100)
   const MAX_TOTAL_SIZE = maxSizeMB * 1024 * 1024;
   
   if (statValue) {
-    statValue.textContent = `${todayCount} / ${maxFiles}장`;
+    statValue.textContent = fmt({{ _('{count} / {max}장')|tojson }}, { count: todayCount, max: maxFiles });
   }
   if (statProgress) {
     const progressPercent = Math.min((todayCount / maxFiles * 100), 100);
@@ -249,7 +249,7 @@ function handleFileSelect(input) {
   // 10MB를 넘는 파일이 있으면 경고창 표시 (확인 전까지 유지)
   if (invalidFiles.length > 0) {
     const fileList = invalidFiles.map(f => `• ${f.name} (${(f.size / (1024 * 1024)).toFixed(2)}MB)`).join('\n');
-    showAlert(`${invalidFiles.length}개의 파일이 ${LIMIT_FILE_MB}MB를 초과하여 제외되었습니다:\n\n${fileList}`, '파일 크기 초과', 'warning', true);
+    showAlert(`${fmt({{ _('{n}개의 파일이 {mb}MB를 초과하여 제외되었습니다:')|tojson }}, { n: invalidFiles.length, mb: LIMIT_FILE_MB })}\n\n${fileList}`, {{ _('파일 크기 초과')|tojson }}, 'warning', true);
   }
   
   // 유효한 파일만 사용
@@ -266,7 +266,7 @@ function handleFileSelect(input) {
   
   if (newFiles.length < files.length) {
     const duplicateCount = files.length - newFiles.length;
-    showToast(`${duplicateCount}개의 중복 파일이 제외되었습니다.`, { type: 'info', title: '중복 파일 제외' });
+    showToast(fmt({{ _('{n}개의 중복 파일이 제외되었습니다.')|tojson }}, { n: duplicateCount }), { type: 'info', title: {{ _('중복 파일 제외')|tojson }} });
   }
   
   if (newFiles.length === 0) {
@@ -280,14 +280,33 @@ function handleFileSelect(input) {
     
     // 남은 업로드 가능 개수가 0 이하면 아예 선택 불가
     if (remaining <= 0) {
-      showToast(`업로드 한도 초과!\n\n오늘 업로드: ${todayCount}장\n선택한 파일: ${selectedFiles.length}장\n최대 업로드: ${maxFiles}장\n\n더 이상 파일을 추가할 수 없습니다.\n내일 다시 시도해주세요.`, { type: 'error', title: '업로드 한도 초과' });
+      showToast([
+        {{ _('업로드 한도 초과!')|tojson }},
+        '',
+        fmt({{ _('오늘 업로드: {n}장')|tojson }}, { n: todayCount }),
+        fmt({{ _('선택한 파일: {n}장')|tojson }}, { n: selectedFiles.length }),
+        fmt({{ _('최대 업로드: {n}장')|tojson }}, { n: maxFiles }),
+        '',
+        {{ _('더 이상 파일을 추가할 수 없습니다.')|tojson }},
+        {{ _('내일 다시 시도해주세요.')|tojson }}
+      ].join('\n'), { type: 'error', title: {{ _('업로드 한도 초과')|tojson }} });
       input.value = '';
       return;
     }
     
     // 새로 추가하려는 파일이 남은 개수를 초과하면 아예 선택 불가
     if (newFiles.length > remaining) {
-      showToast(`업로드 한도 초과!\n\n오늘 업로드: ${todayCount}장\n선택한 파일: ${selectedFiles.length}장\n최대 업로드: ${maxFiles}장\n남은 업로드 가능: ${remaining}장\n선택하려는 파일: ${newFiles.length}장\n\n최대 ${remaining}장까지만 선택할 수 있습니다.`, { type: 'error', title: '업로드 한도 초과' });
+      showToast([
+        {{ _('업로드 한도 초과!')|tojson }},
+        '',
+        fmt({{ _('오늘 업로드: {n}장')|tojson }}, { n: todayCount }),
+        fmt({{ _('선택한 파일: {n}장')|tojson }}, { n: selectedFiles.length }),
+        fmt({{ _('최대 업로드: {n}장')|tojson }}, { n: maxFiles }),
+        fmt({{ _('남은 업로드 가능: {n}장')|tojson }}, { n: remaining }),
+        fmt({{ _('선택하려는 파일: {n}장')|tojson }}, { n: newFiles.length }),
+        '',
+        fmt({{ _('최대 {n}장까지만 선택할 수 있습니다.')|tojson }}, { n: remaining })
+      ].join('\n'), { type: 'error', title: {{ _('업로드 한도 초과')|tojson }} });
       input.value = '';
       return;
     }
@@ -298,7 +317,16 @@ function handleFileSelect(input) {
     if (usedSize + totalNewSize > MAX_TOTAL_SIZE) {
       const remainingMB = (MAX_TOTAL_SIZE - usedSize) / (1024 * 1024);
       const newSizeMB = (totalNewSize / (1024 * 1024)).toFixed(2);
-      showToast(`용량 한도 초과!\n\n사용한 용량: ${(usedSize / (1024 * 1024)).toFixed(2)}MB\n선택하려는 파일 용량: ${newSizeMB}MB\n최대 용량: ${LIMIT_DAY_MB}MB\n남은 용량: ${remainingMB > 0 ? remainingMB.toFixed(2) : '0.00'}MB\n\n더 작은 파일을 선택하거나 내일 다시 시도해주세요.`, { type: 'error', title: '용량 한도 초과' });
+      showToast([
+        {{ _('용량 한도 초과!')|tojson }},
+        '',
+        fmt({{ _('사용한 용량: {mb}MB')|tojson }}, { mb: (usedSize / (1024 * 1024)).toFixed(2) }),
+        fmt({{ _('선택하려는 파일 용량: {mb}MB')|tojson }}, { mb: newSizeMB }),
+        fmt({{ _('최대 용량: {mb}MB')|tojson }}, { mb: LIMIT_DAY_MB }),
+        fmt({{ _('남은 용량: {mb}MB')|tojson }}, { mb: remainingMB > 0 ? remainingMB.toFixed(2) : '0.00' }),
+        '',
+        {{ _('더 작은 파일을 선택하거나 내일 다시 시도해주세요.')|tojson }}
+      ].join('\n'), { type: 'error', title: {{ _('용량 한도 초과')|tojson }} });
       input.value = '';
       return;
     }
@@ -387,17 +415,17 @@ async function handleUpload() {
   const photos = document.getElementById('photos');
   
   if (!eventName) {
-    showToast('행사명을 입력해주세요.', { type: 'error', title: '입력 필요' });
+    showToast({{ _('행사명을 입력해주세요.')|tojson }}, { type: 'error', title: {{ _('입력 필요')|tojson }} });
     return;
   }
   
   if (!takenDate) {
-    showToast('촬영일을 선택해주세요.', { type: 'error', title: '입력 필요' });
+    showToast({{ _('촬영일을 선택해주세요.')|tojson }}, { type: 'error', title: {{ _('입력 필요')|tojson }} });
     return;
   }
   
   if (selectedFiles.length === 0) {
-    showToast('파일을 선택해주세요.', { type: 'error', title: '입력 필요' });
+    showToast({{ _('파일을 선택해주세요.')|tojson }}, { type: 'error', title: {{ _('입력 필요')|tojson }} });
     return;
   }
   
@@ -416,14 +444,29 @@ async function handleUpload() {
   if (!isAdmin) {
     // 한 번에 선택한 파일이 20장을 초과하는 경우 즉시 차단
     if (selectedFiles.length > maxFiles) {
-      showToast(`업로드 한도 초과!\n\n한 번에 최대 ${maxFiles}장까지만 업로드할 수 있습니다.\n선택한 파일: ${selectedFiles.length}장\n\n선택 파일 수를 줄여주세요.`, { type: 'error', title: '업로드 한도 초과' });
+      showToast([
+        {{ _('업로드 한도 초과!')|tojson }},
+        '',
+        fmt({{ _('한 번에 최대 {n}장까지만 업로드할 수 있습니다.')|tojson }}, { n: maxFiles }),
+        fmt({{ _('선택한 파일: {n}장')|tojson }}, { n: selectedFiles.length }),
+        '',
+        {{ _('선택 파일 수를 줄여주세요.')|tojson }}
+      ].join('\n'), { type: 'error', title: {{ _('업로드 한도 초과')|tojson }} });
       return;
     }
     
     // 파일 개수 체크
     if (todayCount + selectedFiles.length > maxFiles) {
       const remaining = maxFiles - todayCount;
-      showToast(`업로드 한도 초과!\n\n오늘 업로드: ${todayCount}장\n선택한 파일: ${selectedFiles.length}장\n최대 업로드: ${maxFiles}장\n\n남은 업로드 가능: ${remaining > 0 ? remaining : 0}장`, { type: 'error', title: '업로드 한도 초과' });
+      showToast([
+        {{ _('업로드 한도 초과!')|tojson }},
+        '',
+        fmt({{ _('오늘 업로드: {n}장')|tojson }}, { n: todayCount }),
+        fmt({{ _('선택한 파일: {n}장')|tojson }}, { n: selectedFiles.length }),
+        fmt({{ _('최대 업로드: {n}장')|tojson }}, { n: maxFiles }),
+        '',
+        fmt({{ _('남은 업로드 가능: {n}장')|tojson }}, { n: remaining > 0 ? remaining : 0 })
+      ].join('\n'), { type: 'error', title: {{ _('업로드 한도 초과')|tojson }} });
       return;
     }
     
@@ -433,7 +476,7 @@ async function handleUpload() {
     if (oversizedFiles.length > 0) {
       // 큰 파일 제외
       selectedFiles = selectedFiles.filter(file => file.size <= MAX_FILE_SIZE);
-      showToast(`${oversizedFiles.length}개의 파일이 ${LIMIT_FILE_MB}MB를 초과하여 제외되었습니다:\n${oversizedFiles.map(f => `${f.name} (${(f.size / (1024 * 1024)).toFixed(2)}MB)`).join('\n')}`, { type: 'warning', title: '파일 크기 초과' });
+      showToast(`${fmt({{ _('{n}개의 파일이 {mb}MB를 초과하여 제외되었습니다:')|tojson }}, { n: oversizedFiles.length, mb: LIMIT_FILE_MB })}\n${oversizedFiles.map(f => `${f.name} (${(f.size / (1024 * 1024)).toFixed(2)}MB)`).join('\n')}`, { type: 'warning', title: {{ _('파일 크기 초과')|tojson }} });
       
       // 파일 리스트 업데이트
       const fileInput = document.getElementById('photos');
@@ -452,7 +495,15 @@ async function handleUpload() {
     if (usedSize + totalNewSize > MAX_TOTAL_SIZE) {
       const remainingMB = (MAX_TOTAL_SIZE - usedSize) / (1024 * 1024);
       const newSizeMB = (totalNewSize / (1024 * 1024)).toFixed(2);
-      showToast(`용량 한도 초과!\n\n사용한 용량: ${(usedSize / (1024 * 1024)).toFixed(2)}MB\n선택한 파일 용량: ${newSizeMB}MB\n최대 용량: ${LIMIT_DAY_MB}MB\n\n남은 용량: ${remainingMB > 0 ? remainingMB.toFixed(2) : '0.00'}MB`, { type: 'error', title: '용량 한도 초과' });
+      showToast([
+        {{ _('용량 한도 초과!')|tojson }},
+        '',
+        fmt({{ _('사용한 용량: {mb}MB')|tojson }}, { mb: (usedSize / (1024 * 1024)).toFixed(2) }),
+        fmt({{ _('선택한 파일 용량: {mb}MB')|tojson }}, { mb: newSizeMB }),
+        fmt({{ _('최대 용량: {mb}MB')|tojson }}, { mb: LIMIT_DAY_MB }),
+        '',
+        fmt({{ _('남은 용량: {mb}MB')|tojson }}, { mb: remainingMB > 0 ? remainingMB.toFixed(2) : '0.00' })
+      ].join('\n'), { type: 'error', title: {{ _('용량 한도 초과')|tojson }} });
       return;
     }
   }
@@ -486,10 +537,10 @@ async function handleUpload() {
   const uploadStatus = document.getElementById('uploadStatus');
   
   submitBtn.disabled = true;
-  submitBtn.innerHTML = '<span>파일 전송 중...</span>';
+  submitBtn.innerHTML = '<span>' + escapeHtml({{ _('파일 전송 중...')|tojson }}) + '</span>';
   progressDiv.style.display = 'block';
   progressFill.style.width = '10%';
-  uploadStatus.textContent = '서버에 파일 전송 중...';
+  uploadStatus.textContent = {{ _('서버에 파일 전송 중...')|tojson }};
   
   // 업로드 시작 플래그 설정
   let uploadInProgress = true;
@@ -498,7 +549,7 @@ async function handleUpload() {
   const beforeUnloadHandler = (e) => {
     if (uploadInProgress) {
       e.preventDefault();
-      e.returnValue = '업로드가 진행 중입니다. 페이지를 벗어나면 업로드가 취소될 수 있습니다. 정말 나가시겠습니까?';
+      e.returnValue = {{ _('업로드가 진행 중입니다. 페이지를 벗어나면 업로드가 취소될 수 있습니다. 정말 나가시겠습니까?')|tojson }};
       return e.returnValue;
     }
   };
@@ -513,7 +564,7 @@ async function handleUpload() {
     
     if (usePresigned) {
       // Presigned URL 방식: 클라이언트에서 직접 GCS에 업로드
-      uploadStatus.textContent = '업로드 준비 중...';
+      uploadStatus.textContent = {{ _('업로드 준비 중...')|tojson }};
       progressFill.style.width = '20%';
       
       // 1. Presigned URL 요청
@@ -539,16 +590,16 @@ async function handleUpload() {
         presignedResult = await presignedResponse.json();
       } catch (e) {
         const text = await presignedResponse.text();
-        throw new Error(`Presigned URL 생성 실패: ${text || presignedResponse.statusText} (HTTP ${presignedResponse.status})`);
+        throw new Error(fmt({{ _('Presigned URL 생성 실패: {detail} (HTTP {status})')|tojson }}, { detail: text || presignedResponse.statusText, status: presignedResponse.status }));
       }
       
       if (!presignedResponse.ok || !presignedResult.success) {
-        const errorMsg = presignedResult.error || 'Presigned URL 생성 실패';
+        const errorMsg = presignedResult.error || {{ _('Presigned URL 생성 실패')|tojson }};
         throw new Error(errorMsg);
       }
       
       // 2. 각 파일을 GCS에 직접 업로드
-      uploadStatus.textContent = 'GCS에 업로드 중...';
+      uploadStatus.textContent = {{ _('GCS에 업로드 중...')|tojson }};
       progressFill.style.width = '40%';
       
       const uploadedTokens = [];
@@ -571,13 +622,15 @@ async function handleUpload() {
           
           if (!uploadResponse.ok) {
             const errorText = await uploadResponse.text().catch(() => uploadResponse.statusText);
-            throw new Error(`파일 업로드 실패: ${file.name} (${errorText || uploadResponse.statusText})`);
+            const failure = new Error(fmt({{ _('파일 업로드 실패: {name} ({detail})')|tojson }}, { name: file.name, detail: errorText || uploadResponse.statusText }));
+            failure.isUploadFailure = true;
+            throw failure;
           }
         } catch (e) {
-          if (e.message.includes('파일 업로드 실패')) {
+          if (e.isUploadFailure) {
             throw e;
           }
-          throw new Error(`파일 업로드 중 오류 발생: ${file.name} - ${e.message}`);
+          throw new Error(fmt({{ _('파일 업로드 중 오류 발생: {name} - {detail}')|tojson }}, { name: file.name, detail: e.message }));
         }
         
         uploadedTokens.push(presignedInfo.token);
@@ -585,11 +638,11 @@ async function handleUpload() {
         // 진행률 업데이트
         const progress = 40 + (i + 1) / totalFiles * 40;
         progressFill.style.width = `${progress}%`;
-        uploadStatus.textContent = `업로드 중... (${i + 1}/${totalFiles})`;
+        uploadStatus.textContent = fmt({{ _('업로드 중... ({done}/{total})')|tojson }}, { done: i + 1, total: totalFiles });
       }
       
       // 3. 업로드 완료 후 DB에 기록
-      uploadStatus.textContent = '업로드 완료 처리 중...';
+      uploadStatus.textContent = {{ _('업로드 완료 처리 중...')|tojson }};
       progressFill.style.width = '90%';
       
       response = await fetch('/api/upload/complete', {
@@ -629,22 +682,22 @@ async function handleUpload() {
       window.removeEventListener('beforeunload', beforeUnloadHandler);
       
       progressFill.style.width = '100%';
-      uploadStatus.textContent = '업로드 완료!';
+      uploadStatus.textContent = {{ _('업로드 완료!')|tojson }};
       
       // 버튼 텍스트를 "업로드 완료!"로 변경
       submitBtn.disabled = false;
-      submitBtn.innerHTML = '<span>업로드 완료!</span><svg class="submit-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="20 6 9 17 4 12"></polyline></svg>';
+      submitBtn.innerHTML = '<span>' + escapeHtml({{ _('업로드 완료!')|tojson }}) + '</span><svg class="submit-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="20 6 9 17 4 12"></polyline></svg>';
       
       // 성공 메시지 (페이지 새로고침 없이 파일 목록만 초기화)
       setTimeout(() => {
-        showToast(result.message || `${result.count || selectedFiles.length}개의 파일이 업로드되었습니다.`, { type: 'success', title: '업로드 완료' });
+        showToast(result.message || fmt({{ _('{n}개의 파일이 업로드되었습니다.')|tojson }}, { n: result.count || selectedFiles.length }), { type: 'success', title: {{ _('업로드 완료')|tojson }} });
         clearFiles();
         document.getElementById('event_name').value = '';
         document.getElementById('tags').value = '';
         
         // 3초 후 버튼을 원래 상태로 복원
         setTimeout(() => {
-          submitBtn.innerHTML = '<span>업로드 시작</span><svg class="submit-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="17 8 12 3 7 8"></polyline><line x1="12" y1="3" x2="12" y2="15"></line></svg>';
+          submitBtn.innerHTML = '<span>' + escapeHtml({{ _('업로드 시작')|tojson }}) + '</span><svg class="submit-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="17 8 12 3 7 8"></polyline><line x1="12" y1="3" x2="12" y2="15"></line></svg>';
           progressDiv.style.display = 'none';
         }, 3000);
       }, 1000);
@@ -653,56 +706,100 @@ async function handleUpload() {
       window.removeEventListener('beforeunload', beforeUnloadHandler);
       
       // 에러 메시지 처리
-      let errorMessage = result.error || `업로드 실패 (HTTP ${response.status})`;
-      let errorTitle = '업로드 실패';
+      let errorMessage = result.error || fmt({{ _('업로드 실패 (HTTP {status})')|tojson }}, { status: response.status });
+      let errorTitle = {{ _('업로드 실패')|tojson }};
       
       // 서버에서 반환한 추가 정보 활용
       const errorType = result.error_type;
       
       // 에러 타입별로 구체적인 메시지 표시
       if (response.status === 403) {
-        errorTitle = '권한 오류';
-        errorMessage = '업로드 권한이 없습니다.\n\n로그인 상태를 확인해주세요.';
+        errorTitle = {{ _('권한 오류')|tojson }};
+        errorMessage = [
+          {{ _('업로드 권한이 없습니다.')|tojson }},
+          '',
+          {{ _('로그인 상태를 확인해주세요.')|tojson }}
+        ].join('\n');
       } else if (response.status === 400) {
         if (errorType === 'file_limit_exceeded') {
           // 업로드 횟수 초과
-          errorTitle = '업로드 횟수 초과';
-          const todayCount = result.today_count || todayCount;
+          errorTitle = {{ _('업로드 횟수 초과')|tojson }};
+          // (예전엔 같은 이름을 자기 자신으로 초기화해 오류가 났음)
+          const usedToday = result.today_count ?? (typeof todayCount !== 'undefined' ? todayCount : 0);
           const maxFiles = result.max_files || 20;
           const remaining = result.remaining || 0;
-          errorMessage = `오늘 업로드 한도에 도달했습니다.\n\n• 최대 업로드: ${maxFiles}장\n• 오늘 업로드: ${todayCount}장\n• 선택한 파일: ${selectedFiles.length}장\n• 남은 업로드 가능: ${remaining}장\n\n내일 다시 시도해주세요.`;
+          errorMessage = [
+            {{ _('오늘 업로드 한도에 도달했습니다.')|tojson }},
+            '',
+            '• ' + fmt({{ _('최대 업로드: {n}장')|tojson }}, { n: maxFiles }),
+            '• ' + fmt({{ _('오늘 업로드: {n}장')|tojson }}, { n: usedToday }),
+            '• ' + fmt({{ _('선택한 파일: {n}장')|tojson }}, { n: selectedFiles.length }),
+            '• ' + fmt({{ _('남은 업로드 가능: {n}장')|tojson }}, { n: remaining }),
+            '',
+            {{ _('내일 다시 시도해주세요.')|tojson }}
+          ].join('\n');
         } else if (errorType === 'size_limit_exceeded') {
           // 용량 초과
-          errorTitle = '용량 초과';
+          errorTitle = {{ _('용량 초과')|tojson }};
           const todayTotalMB = result.today_total_size_mb || (usedSize / (1024 * 1024)).toFixed(2);
           const newSizeMB = result.new_size_mb || (selectedFiles.reduce((sum, f) => sum + f.size, 0) / (1024 * 1024)).toFixed(2);
           const maxSizeMB = result.max_size_mb || 100;
           const remainingMB = result.remaining_mb || '0';
-          errorMessage = `오늘 업로드 용량 한도에 도달했습니다.\n\n• 최대 용량: ${maxSizeMB}MB\n• 사용한 용량: ${todayTotalMB}MB\n• 선택한 파일 용량: ${newSizeMB}MB\n• 남은 용량: ${remainingMB}MB\n\n더 작은 파일을 선택하거나 내일 다시 시도해주세요.`;
+          errorMessage = [
+            {{ _('오늘 업로드 용량 한도에 도달했습니다.')|tojson }},
+            '',
+            '• ' + fmt({{ _('최대 용량: {mb}MB')|tojson }}, { mb: maxSizeMB }),
+            '• ' + fmt({{ _('사용한 용량: {mb}MB')|tojson }}, { mb: todayTotalMB }),
+            '• ' + fmt({{ _('선택한 파일 용량: {mb}MB')|tojson }}, { mb: newSizeMB }),
+            '• ' + fmt({{ _('남은 용량: {mb}MB')|tojson }}, { mb: remainingMB }),
+            '',
+            {{ _('더 작은 파일을 선택하거나 내일 다시 시도해주세요.')|tojson }}
+          ].join('\n');
         } else if (errorType === 'file_size_exceeded') {
           // 파일 크기 초과
-          errorTitle = '파일 크기 초과';
-          const fileName = result.filename || '알 수 없음';
+          errorTitle = {{ _('파일 크기 초과')|tojson }};
+          const fileName = result.filename || {{ _('알 수 없음')|tojson }};
           const fileSizeMB = result.file_size_mb || '0';
           const maxSizeMB = result.max_size_mb || 10;
-          errorMessage = `파일 크기가 너무 큽니다.\n\n• 파일명: ${fileName}\n• 파일 크기: ${fileSizeMB}MB\n• 최대 크기: ${maxSizeMB}MB\n• 개별 파일은 ${maxSizeMB}MB를 초과할 수 없습니다.\n\n더 작은 파일을 선택해주세요.`;
-        } else if (errorMessage.includes('파일을 선택')) {
-          errorTitle = '파일 없음';
-          errorMessage = '파일을 선택해주세요.';
-        } else if (errorMessage.includes('날짜 형식')) {
-          errorTitle = '날짜 오류';
-          errorMessage = '날짜 형식이 올바르지 않습니다.\n\n올바른 날짜를 선택해주세요.';
+          errorMessage = [
+            {{ _('파일 크기가 너무 큽니다.')|tojson }},
+            '',
+            '• ' + fmt({{ _('파일명: {name}')|tojson }}, { name: fileName }),
+            '• ' + fmt({{ _('파일 크기: {mb}MB')|tojson }}, { mb: fileSizeMB }),
+            '• ' + fmt({{ _('최대 크기: {mb}MB')|tojson }}, { mb: maxSizeMB }),
+            '• ' + fmt({{ _('개별 파일은 {mb}MB를 초과할 수 없습니다.')|tojson }}, { mb: maxSizeMB }),
+            '',
+            {{ _('더 작은 파일을 선택해주세요.')|tojson }}
+          ].join('\n');
+        } else if (errorMessage.includes({{ _('파일을 선택해주세요.')|tojson }})) {
+          errorTitle = {{ _('파일 없음')|tojson }};
+          errorMessage = {{ _('파일을 선택해주세요.')|tojson }};
+        } else if (errorMessage.includes({{ _('날짜 형식이 올바르지 않습니다.')|tojson }})) {
+          errorTitle = {{ _('날짜 오류')|tojson }};
+          errorMessage = [
+            {{ _('날짜 형식이 올바르지 않습니다.')|tojson }},
+            '',
+            {{ _('올바른 날짜를 선택해주세요.')|tojson }}
+          ].join('\n');
         } else {
           // 기타 400 오류
-          errorTitle = '요청 오류';
-          errorMessage = errorMessage || '요청이 올바르지 않습니다.';
+          errorTitle = {{ _('요청 오류')|tojson }};
+          errorMessage = errorMessage || {{ _('요청이 올바르지 않습니다.')|tojson }};
         }
       } else if (response.status === 500) {
-        errorTitle = '서버 오류';
-        errorMessage = '서버에서 오류가 발생했습니다.\n\n잠시 후 다시 시도해주세요.';
+        errorTitle = {{ _('서버 오류')|tojson }};
+        errorMessage = [
+          {{ _('서버에서 오류가 발생했습니다.')|tojson }},
+          '',
+          {{ _('잠시 후 다시 시도해주세요.')|tojson }}
+        ].join('\n');
       } else if (response.status >= 500) {
-        errorTitle = '서버 오류';
-        errorMessage = `서버 오류가 발생했습니다. (HTTP ${response.status})\n\n잠시 후 다시 시도해주세요.`;
+        errorTitle = {{ _('서버 오류')|tojson }};
+        errorMessage = [
+          fmt({{ _('서버 오류가 발생했습니다. (HTTP {status})')|tojson }}, { status: response.status }),
+          '',
+          {{ _('잠시 후 다시 시도해주세요.')|tojson }}
+        ].join('\n');
       }
       
       // 에러 발생 시 업데이트된 개수 롤백
@@ -713,31 +810,46 @@ async function handleUpload() {
       // 경고 메시지 표시
       showToast(errorMessage, { type: 'error', title: errorTitle });
       
-      uploadStatus.textContent = '오류 발생';
+      uploadStatus.textContent = {{ _('오류 발생')|tojson }};
       progressFill.style.width = '0%';
       submitBtn.disabled = false;
-      submitBtn.innerHTML = '<span>업로드 시작</span><svg class="submit-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="17 8 12 3 7 8"></polyline><line x1="12" y1="3" x2="12" y2="15"></line></svg>';
+      submitBtn.innerHTML = '<span>' + escapeHtml({{ _('업로드 시작')|tojson }}) + '</span><svg class="submit-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="17 8 12 3 7 8"></polyline><line x1="12" y1="3" x2="12" y2="15"></line></svg>';
     }
   } catch (error) {
     uploadInProgress = false;
     window.removeEventListener('beforeunload', beforeUnloadHandler);
     
-    let errorTitle = '업로드 오류';
+    let errorTitle = {{ _('업로드 오류')|tojson }};
     let errorMessage = '';
     
     // 네트워크 오류 처리
     if (error.name === 'TypeError' && error.message.includes('fetch')) {
-      errorTitle = '네트워크 오류';
-      errorMessage = '네트워크 연결에 문제가 발생했습니다.\n\n잠시 후 다시 시도해주세요.';
-      uploadStatus.textContent = '네트워크 오류';
+      errorTitle = {{ _('네트워크 오류')|tojson }};
+      errorMessage = [
+        {{ _('네트워크 연결에 문제가 발생했습니다.')|tojson }},
+        '',
+        {{ _('잠시 후 다시 시도해주세요.')|tojson }}
+      ].join('\n');
+      uploadStatus.textContent = {{ _('네트워크 오류')|tojson }};
     } else if (error instanceof SyntaxError) {
-      errorTitle = '응답 처리 오류';
-      errorMessage = '서버 응답을 처리할 수 없습니다.\n\n서버 상태를 확인해주세요.\n잠시 후 다시 시도해주세요.';
-      uploadStatus.textContent = '응답 처리 오류';
+      errorTitle = {{ _('응답 처리 오류')|tojson }};
+      errorMessage = [
+        {{ _('서버 응답을 처리할 수 없습니다.')|tojson }},
+        '',
+        {{ _('서버 상태를 확인해주세요.')|tojson }},
+        {{ _('잠시 후 다시 시도해주세요.')|tojson }}
+      ].join('\n');
+      uploadStatus.textContent = {{ _('응답 처리 오류')|tojson }};
       progressFill.style.width = '0%';
     } else {
-      errorMessage = `예기치 않은 오류가 발생했습니다.\n\n오류 내용: ${error.message}\n\n잠시 후 다시 시도해주세요.`;
-      uploadStatus.textContent = '오류 발생';
+      errorMessage = [
+        {{ _('예기치 않은 오류가 발생했습니다.')|tojson }},
+        '',
+        fmt({{ _('오류 내용: {detail}')|tojson }}, { detail: error.message }),
+        '',
+        {{ _('잠시 후 다시 시도해주세요.')|tojson }}
+      ].join('\n');
+      uploadStatus.textContent = {{ _('오류 발생')|tojson }};
       progressFill.style.width = '0%';
     }
     
@@ -758,7 +870,7 @@ async function handleUpload() {
     
     showToast(errorMessage, { type: 'error', title: errorTitle });
     submitBtn.disabled = false;
-    submitBtn.innerHTML = '<span>업로드 시작</span><svg class="submit-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="17 8 12 3 7 8"></polyline><line x1="12" y1="3" x2="12" y2="15"></line></svg>';
+    submitBtn.innerHTML = '<span>' + escapeHtml({{ _('업로드 시작')|tojson }}) + '</span><svg class="submit-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="17 8 12 3 7 8"></polyline><line x1="12" y1="3" x2="12" y2="15"></line></svg>';
   }
 }
 
@@ -769,7 +881,7 @@ const fileUploadArea = document.getElementById('fileUploadArea');
   const placeholder = fileUploadArea?.querySelector('.file-upload-placeholder');
   
   if (!fileUploadArea || !fileInput) {
-    console.error('파일 업로드 요소를 찾을 수 없습니다.');
+    console.error({{ _('파일 업로드 요소를 찾을 수 없습니다.')|tojson }});
     return;
   }
 
@@ -825,7 +937,7 @@ fileUploadArea.addEventListener('drop', (e) => {
   // 10MB를 넘는 파일이 있으면 경고창 표시 (확인 전까지 유지)
   if (invalidFiles.length > 0) {
     const fileList = invalidFiles.map(f => `• ${f.name} (${(f.size / (1024 * 1024)).toFixed(2)}MB)`).join('\n');
-    showAlert(`${invalidFiles.length}개의 파일이 ${LIMIT_FILE_MB}MB를 초과하여 제외되었습니다:\n\n${fileList}`, '파일 크기 초과', 'warning', true);
+    showAlert(`${fmt({{ _('{n}개의 파일이 {mb}MB를 초과하여 제외되었습니다:')|tojson }}, { n: invalidFiles.length, mb: LIMIT_FILE_MB })}\n\n${fileList}`, {{ _('파일 크기 초과')|tojson }}, 'warning', true);
   }
   
   // 유효한 파일만 사용
@@ -839,7 +951,7 @@ fileUploadArea.addEventListener('drop', (e) => {
   
   if (newFiles.length < imageFiles.length) {
     const duplicateCount = imageFiles.length - newFiles.length;
-    showToast(`${duplicateCount}개의 중복 파일이 제외되었습니다.`, { type: 'info', title: '중복 파일 제외' });
+    showToast(fmt({{ _('{n}개의 중복 파일이 제외되었습니다.')|tojson }}, { n: duplicateCount }), { type: 'info', title: {{ _('중복 파일 제외')|tojson }} });
   }
   
   if (newFiles.length === 0) {
@@ -852,13 +964,32 @@ fileUploadArea.addEventListener('drop', (e) => {
     
     // 남은 업로드 가능 개수가 0 이하면 아예 선택 불가
     if (remaining <= 0) {
-      showToast(`업로드 한도 초과!\n\n오늘 업로드: ${todayCount}장\n선택한 파일: ${selectedFiles.length}장\n최대 업로드: ${maxFiles}장\n\n더 이상 파일을 추가할 수 없습니다.\n내일 다시 시도해주세요.`, { type: 'error', title: '업로드 한도 초과' });
+      showToast([
+        {{ _('업로드 한도 초과!')|tojson }},
+        '',
+        fmt({{ _('오늘 업로드: {n}장')|tojson }}, { n: todayCount }),
+        fmt({{ _('선택한 파일: {n}장')|tojson }}, { n: selectedFiles.length }),
+        fmt({{ _('최대 업로드: {n}장')|tojson }}, { n: maxFiles }),
+        '',
+        {{ _('더 이상 파일을 추가할 수 없습니다.')|tojson }},
+        {{ _('내일 다시 시도해주세요.')|tojson }}
+      ].join('\n'), { type: 'error', title: {{ _('업로드 한도 초과')|tojson }} });
       return;
     }
     
     // 새로 추가하려는 파일이 남은 개수를 초과하면 아예 선택 불가
     if (newFiles.length > remaining) {
-      showToast(`업로드 한도 초과!\n\n오늘 업로드: ${todayCount}장\n선택한 파일: ${selectedFiles.length}장\n최대 업로드: ${maxFiles}장\n남은 업로드 가능: ${remaining}장\n선택하려는 파일: ${newFiles.length}장\n\n최대 ${remaining}장까지만 선택할 수 있습니다.`, { type: 'error', title: '업로드 한도 초과' });
+      showToast([
+        {{ _('업로드 한도 초과!')|tojson }},
+        '',
+        fmt({{ _('오늘 업로드: {n}장')|tojson }}, { n: todayCount }),
+        fmt({{ _('선택한 파일: {n}장')|tojson }}, { n: selectedFiles.length }),
+        fmt({{ _('최대 업로드: {n}장')|tojson }}, { n: maxFiles }),
+        fmt({{ _('남은 업로드 가능: {n}장')|tojson }}, { n: remaining }),
+        fmt({{ _('선택하려는 파일: {n}장')|tojson }}, { n: newFiles.length }),
+        '',
+        fmt({{ _('최대 {n}장까지만 선택할 수 있습니다.')|tojson }}, { n: remaining })
+      ].join('\n'), { type: 'error', title: {{ _('업로드 한도 초과')|tojson }} });
       return;
     }
     
@@ -870,7 +1001,16 @@ fileUploadArea.addEventListener('drop', (e) => {
     
     if (usedSize + totalNewSize > MAX_TOTAL_SIZE) {
       const remainingMB = (MAX_TOTAL_SIZE - usedSize) / (1024 * 1024);
-      showToast(`용량 한도 초과!\n\n사용한 용량: ${(usedSize / (1024 * 1024)).toFixed(2)}MB\n최대 용량: ${LIMIT_DAY_MB}MB\n\n남은 용량: ${remainingMB > 0 ? remainingMB.toFixed(2) : '0.00'}MB\n\n더 이상 파일을 추가할 수 없습니다.`, { type: 'error', title: '용량 한도 초과' });
+      showToast([
+      {{ _('용량 한도 초과!')|tojson }},
+      '',
+      fmt({{ _('사용한 용량: {mb}MB')|tojson }}, { mb: (usedSize / (1024 * 1024)).toFixed(2) }),
+      fmt({{ _('최대 용량: {mb}MB')|tojson }}, { mb: LIMIT_DAY_MB }),
+      '',
+      fmt({{ _('남은 용량: {mb}MB')|tojson }}, { mb: remainingMB > 0 ? remainingMB.toFixed(2) : '0.00' }),
+      '',
+      {{ _('더 이상 파일을 추가할 수 없습니다.')|tojson }}
+    ].join('\n'), { type: 'error', title: {{ _('용량 한도 초과')|tojson }} });
       return;
     }
   }
@@ -1044,7 +1184,7 @@ function showEventNameSuggestions(eventNames, input, suggestionsDiv) {
   // 추천 제목 추가
   const title = document.createElement('div');
   title.className = 'suggestions-title';
-  title.textContent = '이 날짜에 등록된 행사명:';
+  title.textContent = {{ _('이 날짜에 등록된 행사명:')|tojson }};
   suggestionsDiv.appendChild(title);
   
   // 추천 목록 추가
@@ -1161,7 +1301,7 @@ function showTagSuggestions(tags, input, suggestionsDiv) {
   // 추천 제목 추가
   const title = document.createElement('div');
   title.className = 'suggestions-title';
-  title.textContent = '이 날짜에 등록된 태그:';
+  title.textContent = {{ _('이 날짜에 등록된 태그:')|tojson }};
   suggestionsDiv.appendChild(title);
   
   // 추천 목록 추가

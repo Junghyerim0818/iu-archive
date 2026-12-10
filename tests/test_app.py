@@ -1126,3 +1126,63 @@ def test_archive_page_is_light_and_list_view_loads_separately(app_module, client
     assert "<span class=\"stat-value\">30개</span>" in html
     part = client.get("/archive/list").get_data(as_text=True)
     assert part.count('class="photo-item"') == 30 and "공연5" in part
+
+
+# --- 영어 메시지 -------------------------------------------------------------
+
+
+def test_server_messages_follow_language(app_module, client):
+    uid = make_user(app_module)
+    login(client, uid)
+    # CSRF 오류 (JSON)
+    resp = client.post("/api/upload", data={})
+    assert resp.get_json()["error"] == "보안 토큰이 만료되었습니다. 페이지를 새로고침한 뒤 다시 시도해주세요."
+    resp = client.post("/api/upload?lang=en", data={})
+    assert resp.get_json()["error"] == "Your session token expired. Refresh the page and try again."
+
+    # 쿠키로 고른 언어 + {값} 끼워 넣기
+    client.set_cookie("lang", "en")
+    resp = client.post("/api/upload", data={}, headers={"X-CSRF-Token": CSRF})
+    assert resp.get_json()["error"] == "Please select a file."
+    client.set_cookie("lang", "ko")
+    resp = client.post("/api/upload", data={}, headers={"X-CSRF-Token": CSRF})
+    assert resp.get_json()["error"] == "파일을 선택해주세요."
+
+
+def _visible_hangul(html):
+    """주석을 뺀 페이지 소스에서 한글이 남은 줄 (언어 버튼의 '한국어'는 일부러 남김)."""
+    import re
+
+    html = re.sub(r"<!--.*?-->", "", html, flags=re.S)
+    html = re.sub(r"/\*.*?\*/", "", html, flags=re.S)
+    html = re.sub(r"(^|[\s;{}(),])//[^\n]*", r"\1", html)
+    hangul = re.compile(r"[\uac00-\ud7a3]")
+    return [line.strip() for line in html.splitlines() if hangul.search(line) and 'title="한국어"' not in line]
+
+
+def test_english_pages_have_no_korean(app_module, client):
+    uid = make_user(app_module)
+    for status in ["approved", "approved", "pending", "rejected", "cancelled"]:
+        add_photo(app_module, uid, status=status, event_name="Concert", tags="IU,stage")
+    add_photo(app_module, uid, event_name=None)  # 이름 없는 사진은 '기타' → 영어로 'Other'
+    login(client, uid)
+    for path in ["/", "/archive", "/archive/list", "/upload", "/profile"]:
+        resp = client.get(path, headers={"Accept-Language": "en-US,en;q=0.9"})
+        assert resp.status_code == 200, path
+        html = resp.get_data(as_text=True)
+        assert path == "/archive/list" or '<html lang="en">' in html, path
+        assert _visible_hangul(html) == [], (path, _visible_hangul(html)[:5])
+    body = client.get("/api/archive/photos?lang=en").get_data(as_text=True)
+    assert "기타" not in body and "Other" in body
+
+
+def test_language_choice_is_remembered(client):
+    resp = client.get("/?lang=en")
+    assert "TAP ANYWHERE TO ENTER" in resp.get_data(as_text=True)
+    assert "lang=en" in resp.headers.get("Set-Cookie", "")
+    # 쿠키가 남아 있으니 다음 요청도 영어, ?lang=ko 로 되돌릴 수 있음
+    assert 'lang="en"' in client.get("/").get_data(as_text=True)
+    html = client.get("/?lang=ko").get_data(as_text=True)
+    assert "화면을 터치해 아카이브 입장" in html and '<html lang="ko">' in html
+    # 브라우저 언어가 영어면 처음부터 영어
+    assert 'lang="en"' in client.get("/", headers={"Accept-Language": "en"}).get_data(as_text=True)

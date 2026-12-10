@@ -3767,3 +3767,160 @@ h1.iu-title {
     right: 4px;
   }
 }
+
+/* =========================================================================
+   홈: 첫 화면 (가운데 타이틀 + 화면을 눌러 입장)
+   ========================================================================= */
+.home-hero {
+  position: fixed;
+  left: 0;
+  right: 0;
+  top: 40%;
+  transform: translateY(-50%);
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  padding: 0 20px;
+  text-align: center;
+  pointer-events: none;
+}
+.home-hero h1.iu-title {
+  margin: 0;
+  line-height: 1;
+  animation: home-rise 1.1s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+.home-eyebrow {
+  margin: 0;
+  padding-left: 0.42em;
+  font-size: 13px;
+  letter-spacing: 0.42em;
+  color: rgba(255, 255, 255, 0.55);
+  animation: home-fade 0.9s ease 0.25s both;
+}
+.home-count {
+  margin: 0;
+  font-size: 14px;
+  letter-spacing: 0.16em;
+  color: rgba(255, 255, 255, 0.45);
+  font-variant-numeric: tabular-nums;
+  animation: home-fade 0.9s ease 0.45s both;
+}
+.home-upload {
+  pointer-events: auto;
+  margin-top: 16px;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 18px;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.04);
+  color: rgba(255, 255, 255, 0.82);
+  font-size: 14px;
+  text-decoration: none;
+  transition: background 0.25s ease, border-color 0.25s ease, color 0.25s ease;
+  animation: home-fade 0.9s ease 0.65s both;
+}
+.home-upload:hover {
+  background: rgba(255, 255, 255, 0.1);
+  border-color: rgba(255, 255, 255, 0.6);
+  color: #fff;
+}
+.home-enter {
+  position: fixed;
+  left: 50%;
+  bottom: 28vh;
+  transform: translateX(-50%);
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 16px;
+  color: rgba(255, 255, 255, 0.85);
+  text-decoration: none;
+  font-size: 15px;
+  letter-spacing: 0.24em;
+  white-space: nowrap;
+  animation: home-fade 1s ease 1s both;
+}
+.home-enter:hover, .home-enter:focus-visible { color: #fff; }
+.home-enter-text {
+  padding-left: 0.24em;
+  animation: home-pulse 2.6s ease-in-out 2s infinite;
+}
+.home-enter-arrow {
+  opacity: 0.6;
+  animation: home-nudge 2.6s ease-in-out 2s infinite;
+}
+body.home-page { cursor: pointer; }
+body.home-leaving .home-hero > *,
+body.home-leaving .home-enter,
+body.home-leaving .wave-container {
+  opacity: 0;
+  transition: opacity 0.35s ease;
+}
+@keyframes home-rise {
+  from { opacity: 0; transform: translateY(18px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes home-fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes home-pulse {
+  0%, 100% { opacity: 0.45; }
+  50% { opacity: 1; }
+}
+@keyframes home-nudge {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(4px); }
+}
+@media (max-width: 768px) {
+  .home-hero { top: 38%; gap: 12px; }
+  .home-eyebrow { font-size: 11px; letter-spacing: 0.34em; padding-left: 0.34em; }
+  .home-count { font-size: 12px; }
+  .home-enter { font-size: 13px; letter-spacing: 0.16em; bottom: 30vh; }
+  .home-enter-text { padding-left: 0.16em; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .home-hero h1.iu-title, .home-eyebrow, .home-count, .home-upload, .home-enter,
+  .home-enter-text, .home-enter-arrow { animation: none; }
+}
+
+/* 한글은 자간을 덜 벌려야 자연스러움 */
+html[lang="ko"] .home-eyebrow { letter-spacing: 0.3em; padding-left: 0.3em; }
+html[lang="ko"] .home-enter { letter-spacing: 0.14em; }
+html[lang="ko"] .home-enter-text { padding-left: 0.14em; }
+
+/* 언어 전환 버튼 (오른쪽 아래 버튼 묶음, 프로필 위) */
+.lang-button {
+  width: 56px;
+  height: 56px;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, 0.3);
+  background: #1a1a1a82;
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
+  color: var(--text-white);
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-decoration: none;
+  transition: border-color 0.3s ease, background 0.3s ease;
+  -webkit-tap-highlight-color: transparent;
+}
+.lang-button:hover {
+  border-color: rgba(255, 255, 255, 0.5);
+  background: #1a1a1a94;
+  color: var(--text-white);
+}
+@media (max-width: 768px) {
+  .lang-button { width: 48px; height: 48px; font-size: 13px; }
+}

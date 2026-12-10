@@ -54,33 +54,62 @@
 	</svg>
   </div>
 
-  <!-- 버튼 컨테이너 -->
-  <div class="cta-container-top" id="ctaContainer">
-    <a href="{% if user %}{{ url_for('upload') }}{% else %}{{ url_for('login') }}{% endif %}" class="cta-button">
-      <span>아카이브 추가하기</span>
-      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+  <!-- 첫 화면: 가운데 타이틀, 아무 데나 누르면 아카이브로 입장 -->
+  <section class="home-hero" id="homeHero">
+    <p class="home-eyebrow">{{ _('아이유 사진 아카이브') }}</p>
+    <h1 class="iu-title">IU ARCHIVE</h1>
+    {% if photo_count %}
+      <p class="home-count">{{ _('사진 {n}장', n='{:,}'.format(photo_count)) }}</p>
+    {% endif %}
+    <a href="{% if user %}{{ url_for('upload') }}{% else %}{{ url_for('login') }}{% endif %}" class="home-upload">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
         <line x1="12" y1="5" x2="12" y2="19"></line>
         <line x1="5" y1="12" x2="19" y2="12"></line>
       </svg>
+      <span>{{ _('아카이브 추가하기') }}</span>
     </a>
-    <a href="{{ url_for('archive') }}" class="cta-button">
-      <span>아카이브 보러가기</span>
-      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-        <path d="M5 12h14M12 5l7 7-7 7"/>
-      </svg>
-    </a>
-  </div>
+  </section>
+
+  <a href="{{ url_for('archive') }}" class="home-enter" id="homeEnter">
+    <span class="home-enter-text" id="homeEnterText"
+          data-click="{{ _('화면을 클릭해 아카이브 입장') }}">{{ _('화면을 터치해 아카이브 입장') }}</span>
+    <svg class="home-enter-arrow" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+      <polyline points="6 9 12 15 18 9"></polyline>
+    </svg>
+  </a>
+  <link rel="prefetch" href="{{ url_for('archive') }}">
 
 <script>
-  // 페이지 로드 후 1초 뒤 버튼 표시
-  window.addEventListener('load', function() {
-    const ctaContainer = document.getElementById('ctaContainer');
-    if (ctaContainer) {
-      setTimeout(() => {
-        ctaContainer.classList.add('visible');
-      }, 1000);
+  (function () {
+    const enter = document.getElementById('homeEnter');
+    const text = document.getElementById('homeEnterText');
+    // 마우스를 쓰는 기기에서는 '클릭', 터치 기기에서는 '터치'
+    if (window.matchMedia('(hover: hover) and (pointer: fine)').matches) {
+      text.textContent = text.dataset.click;
     }
-  });
+
+    let leaving = false;
+    function go() {
+      if (leaving) return;
+      leaving = true;
+      document.body.classList.add('home-leaving');
+      const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      setTimeout(() => { window.location.href = enter.href; }, reduce ? 0 : 380);
+    }
+
+    // 화면 아무 곳이나 누르면 입장 (버튼, 링크, 메뉴는 제외)
+    document.addEventListener('click', (e) => {
+      if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey) return;
+      const own = e.target.closest('a, button, input, label, .profile-button-container, .flash, .alert-modal');
+      if (own && own !== enter) return;
+      e.preventDefault();
+      go();
+    });
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && (e.target === document.body || e.target === enter)) { e.preventDefault(); go(); }
+    });
+    // 뒤로 가기로 돌아왔을 때(bfcache) 화면이 사라진 채로 남지 않게
+    window.addEventListener('pageshow', () => { leaving = false; document.body.classList.remove('home-leaving'); });
+  })();
 </script>
 {% endblock %}
-

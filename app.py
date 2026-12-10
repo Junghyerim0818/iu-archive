@@ -39,12 +39,16 @@ from sqlalchemy.pool import NullPool
 from werkzeug.utils import secure_filename
 
 import collector
+import i18n
+from i18n import _
 from media import (
     DERIVATIVE_VERSION,
     SNIFF_BYTES,
     SUPPORTED_EXTENSIONS,
     SUPPORTED_FORMATS,
     SUPPORTED_MIME_TYPES,
+    HEIC_MESSAGE,
+    HEIF_SUPPORTED,
     ImageProcessingError,
     hamming,
     image_dhash,
@@ -120,6 +124,7 @@ app.config.update(
     GCS_CREDENTIALS=os.getenv("GCS_CREDENTIALS"),  # JSON 키 파일 경로 또는 JSON 문자열
 )
 APP_TZ = ZoneInfo(app.config["APP_TIMEZONE"])
+i18n.init_app(app)
 MB = 1024 * 1024
 
 REJECTED_PLACEHOLDER = (
@@ -660,7 +665,7 @@ def original_not_ready(photo: Photo):
     """
     if photo.derive_failed:
         abort(404)
-    resp = Response("사진을 처리하고 있습니다. 잠시 후 다시 시도해주세요.", status=503,
+    resp = Response(_("사진을 처리하고 있습니다. 잠시 후 다시 시도해주세요."), status=503,
                     mimetype="text/plain")
     resp.headers["Retry-After"] = "5"
     resp.headers["Cache-Control"] = "no-store"
@@ -736,10 +741,21 @@ def existing_duplicates(md5_values: Iterable[str]) -> dict:
 
 def duplicate_reason(status: str) -> str:
     return {
-        "approved": "이미 아카이브에 올라온 사진이에요.",
-        "pending": "이미 올라와서 승인을 기다리는 사진이에요.",
-        "rejected": "이전에 거절된 사진과 같은 파일이에요.",
-    }.get(status, "이미 올라온 사진이에요.")
+        "approved": _("이미 아카이브에 올라온 사진이에요."),
+        "pending": _("이미 올라와서 승인을 기다리는 사진이에요."),
+        "rejected": _("이전에 거절된 사진과 같은 파일이에요."),
+    }.get(status) or _("이미 올라온 사진이에요.")
+
+
+def unsupported_message(fmt: Optional[str] = None, name: str = "", content_type: str = "") -> str:
+    """media.unsupported_reason 의 안내 문구를 지금 언어로."""
+    if unsupported_reason(fmt, name, content_type) == HEIC_MESSAGE:
+        return " ".join((
+            _("HEIC(아이폰 고효율 사진) 파일은 지원하지 않아요. JPG로 변환해서 올려주세요."),
+            _("(아이폰 설정 > 카메라 > 포맷 > '높은 호환성'으로 바꾸면 처음부터 JPG로 저장돼요)"),
+        ))
+    formats = "JPG, PNG, WebP, GIF" + (", HEIC" if HEIF_SUPPORTED else "")
+    return _("{formats} 파일만 업로드할 수 있어요.", formats=formats)
 
 
 def find_similar(targets: Iterable[Photo], limit: int = 6) -> dict:
@@ -826,7 +842,7 @@ def login_required(fn):
     @wraps(fn)
     def wrapper(*args, **kwargs):
         if not current_user():
-            return _deny("세션이 만료되었습니다. 다시 로그인해주세요.", 401, "warning")
+            return _deny(_("세션이 만료되었습니다. 다시 로그인해주세요."), 401, "warning")
         return fn(*args, **kwargs)
 
     return wrapper
@@ -837,9 +853,9 @@ def admin_required(fn):
     def wrapper(*args, **kwargs):
         user = current_user()
         if not user:
-            return _deny("세션이 만료되었습니다. 다시 로그인해주세요.", 401, "warning")
+            return _deny(_("세션이 만료되었습니다. 다시 로그인해주세요."), 401, "warning")
         if not user.is_admin:
-            return _deny("관리자만 접근 가능합니다.", 403, "error")
+            return _deny(_("관리자만 접근 가능합니다."), 403, "error")
         return fn(*args, **kwargs)
 
     return wrapper
@@ -874,7 +890,7 @@ def csrf_protect():
     sent = request.headers.get("X-CSRF-Token") or request.form.get("csrf_token")
     if expected and sent and hmac.compare_digest(str(sent), str(expected)):
         return None
-    message = "보안 토큰이 만료되었습니다. 페이지를 새로고침한 뒤 다시 시도해주세요."
+    message = _("보안 토큰이 만료되었습니다. 페이지를 새로고침한 뒤 다시 시도해주세요.")
     if wants_json():
         # 401/403은 프론트에서 '세션 만료'로 처리하므로 400 사용
         return json_error(message, 400, error_type="csrf")
@@ -888,6 +904,7 @@ def inject_helpers():
         "thumb_url": lambda photo: variant_url(photo, "thumb"),
         "display_url": lambda photo: variant_url(photo, "display"),
         "csrf_token": get_csrf_token,
+        "lang": i18n.get_lang(),
     }
 
 
@@ -932,7 +949,7 @@ def quota_error(user: User, usage: tuple[int, int], sizes: list[int], names: lis
 
     if today_count + len(sizes) > lim["max_files"]:
         return json_error(
-            f"오늘 업로드 한도에 도달했습니다. (최대 {lim['max_files']}장)",
+            _("오늘 업로드 한도에 도달했습니다. (최대 {max_files}장)", max_files=lim["max_files"]),
             error_type="file_limit_exceeded",
             today_count=today_count,
             max_files=lim["max_files"],
@@ -942,7 +959,7 @@ def quota_error(user: User, usage: tuple[int, int], sizes: list[int], names: lis
     for size, name in zip(sizes, names):
         if size > lim["max_file_bytes"]:
             return json_error(
-                f"파일 크기가 너무 큽니다. (최대 {app.config['MAX_FILE_MB']}MB)",
+                _("파일 크기가 너무 큽니다. (최대 {max_mb}MB)", max_mb=app.config["MAX_FILE_MB"]),
                 error_type="file_size_exceeded",
                 filename=name,
                 file_size_mb=round(size / MB, 2),
@@ -953,7 +970,7 @@ def quota_error(user: User, usage: tuple[int, int], sizes: list[int], names: lis
     if today_size + new_size > lim["max_day_bytes"]:
         remaining_mb = max(0, lim["max_day_bytes"] - today_size) / MB
         return json_error(
-            f"오늘 업로드 용량 한도에 도달했습니다. (남은 용량: {remaining_mb:.1f}MB)",
+            _("오늘 업로드 용량 한도에 도달했습니다. (남은 용량: {remaining_mb}MB)", remaining_mb=f"{remaining_mb:.1f}"),
             error_type="size_limit_exceeded",
             today_total_size_mb=round(today_size / MB, 2),
             new_size_mb=round(new_size / MB, 2),
@@ -970,7 +987,8 @@ def quota_error(user: User, usage: tuple[int, int], sizes: list[int], names: lis
 
 @app.route("/")
 def home():
-    return render_template("home.html", user=current_user())
+    photo_count = Photo.query.filter(Photo.status == "approved").count()
+    return render_template("home.html", user=current_user(), photo_count=photo_count)
 
 
 @app.route("/archive")
@@ -1167,7 +1185,7 @@ def _download_collected_image(url: str):
     last_error = None
     for candidate in [url] + collector.image_fallbacks(url):
         try:
-            _, _, data = collector.http_get(candidate, collector.MAX_IMAGE_BYTES, "image/*")
+            _status, _ctype, data = collector.http_get(candidate, collector.MAX_IMAGE_BYTES, "image/*")
             return candidate, data
         except collector.CollectError as exc:
             last_error = exc
@@ -1216,7 +1234,7 @@ def admin_collect_import():
 
     taken_date_value = parse_date(data.get("taken_date"), default=local_today())
     if not taken_date_value:
-        return json_error("날짜 형식이 올바르지 않습니다.")
+        return json_error(_("날짜 형식이 올바르지 않습니다."))
     event_name = normalize_event_name(data.get("event_name"))
     tags = normalize_tags(data.get("tags"))
     status = "approved" if data.get("approve") else "pending"
@@ -1362,10 +1380,10 @@ def cancel_upload(photo_id):
     photo = db.session.get(Photo, photo_id)
     if photo is None or photo.user_id != user.id:
         if wants_json():
-            return json_error("사진을 찾을 수 없습니다.", 404)
+            return json_error(_("사진을 찾을 수 없습니다."), 404)
         abort(404)
     if photo.status != "pending":
-        message = "승인 대기 중인 사진만 취소할 수 있어요."
+        message = _("승인 대기 중인 사진만 취소할 수 있어요.")
         if wants_json():
             return json_error(message, 409)
         flash(message, "error")
@@ -1375,7 +1393,7 @@ def cancel_upload(photo_id):
     db.session.commit()
     if wants_json():
         return jsonify({"success": True})
-    flash("업로드를 취소했습니다.", "success")
+    flash(_("업로드를 취소했습니다."), "success")
     return redirect(url_for("profile"))
 
 
@@ -1575,7 +1593,7 @@ def api_archive_photos():
                 "thumb_url": variant_url(photo, "thumb"),  # 갤러리 그리드용
                 "width": photo.width,
                 "height": photo.height,
-                "event_name": photo.event_name or "기타",
+                "event_name": photo.event_name or _("기타"),
                 "taken_date": photo.taken_date.isoformat() if photo.taken_date else None,
                 "tags": split_tags(photo.tags),
                 "download_count": photo.download_count or 0,
@@ -1649,29 +1667,29 @@ def api_upload_tags():
 def api_upload_presigned():
     """GCS 직접 업로드용 presigned URL + 서명된 업로드 토큰 발급."""
     if not use_gcs() or gcs_bucket is None:
-        return json_error("GCS를 사용하지 않는 환경에서는 presigned URL을 사용할 수 없습니다.")
+        return json_error(_("GCS를 사용하지 않는 환경에서는 presigned URL을 사용할 수 없습니다."))
 
     user = current_user()
     data = request.get_json(silent=True)
     if not isinstance(data, dict):
-        return json_error("요청 데이터가 없습니다.")
+        return json_error(_("요청 데이터가 없습니다."))
 
     taken_date_value = parse_date(data.get("taken_date"), default=local_today())
     if not taken_date_value:
-        return json_error("날짜 형식이 올바르지 않습니다.")
+        return json_error(_("날짜 형식이 올바르지 않습니다."))
     event_name = normalize_event_name(data.get("event_name"))
     tags = normalize_tags(data.get("tags"))
 
     files_info = data.get("files")
     if not isinstance(files_info, list) or not files_info:
-        return json_error("파일 정보가 없습니다.")
+        return json_error(_("파일 정보가 없습니다."))
     if len(files_info) > app.config["MAX_FILES_PER_REQUEST"]:
-        return json_error(f"한 번에 최대 {app.config['MAX_FILES_PER_REQUEST']}개까지 업로드할 수 있습니다.")
+        return json_error(_("한 번에 최대 {n}개까지 업로드할 수 있습니다.", n=app.config["MAX_FILES_PER_REQUEST"]))
 
     cleaned = []
     for idx, info in enumerate(files_info):
         if not isinstance(info, dict):
-            return json_error("잘못된 파일 정보입니다.")
+            return json_error(_("잘못된 파일 정보입니다."))
         name = str(info.get("name") or f"file_{idx}")[:255]
         try:
             size = int(info.get("size") or 0)
@@ -1682,10 +1700,10 @@ def api_upload_presigned():
             # Windows 등에서 HEIC는 브라우저가 타입을 비워 보내는 경우가 있음 → 확장자로 추정
             content_type = EXTENSION_MIME_TYPES.get(Path(name).suffix.lower(), "")
         if size <= 0:
-            return json_error(f"빈 파일은 업로드할 수 없습니다. ({name})")
+            return json_error(_("빈 파일은 업로드할 수 없습니다. ({name})", name=name))
         if not is_allowed_image_type(content_type):
             return json_error(
-                f"{unsupported_reason(name=name, content_type=content_type)} ({name})",
+                f"{unsupported_message(name=name, content_type=content_type)} ({name})",
                 error_type="invalid_type",
             )
         cleaned.append((name, size, content_type))
@@ -1738,15 +1756,15 @@ def api_upload_complete():
     - 한도를 넘거나 이미지가 아니면 GCS에서 삭제한다.
     """
     if not use_gcs() or gcs_bucket is None:
-        return json_error("GCS를 사용하지 않는 환경입니다.")
+        return json_error(_("GCS를 사용하지 않는 환경입니다."))
 
     user = current_user()
     data = request.get_json(silent=True) or {}
     tokens = data.get("tokens")
     if not isinstance(tokens, list) or not tokens:
-        return json_error("업로드된 파일 정보가 없습니다.")
+        return json_error(_("업로드된 파일 정보가 없습니다."))
     if len(tokens) > app.config["MAX_FILES_PER_REQUEST"]:
-        return json_error("한 번에 처리할 수 있는 파일 수를 초과했습니다.")
+        return json_error(_("한 번에 처리할 수 있는 파일 수를 초과했습니다."))
 
     lim = limits()
     today_count, today_size = get_today_usage(user)
@@ -1758,25 +1776,25 @@ def api_upload_complete():
         try:
             payload = upload_token_serializer.loads(str(token), max_age=UPLOAD_TOKEN_MAX_AGE)
         except SignatureExpired:
-            rejected.append({"filename": None, "reason": "업로드 시간이 만료되었습니다."})
+            rejected.append({"filename": None, "reason": _("업로드 시간이 만료되었습니다.")})
             continue
         except BadSignature:
-            rejected.append({"filename": None, "reason": "잘못된 업로드 정보입니다."})
+            rejected.append({"filename": None, "reason": _("잘못된 업로드 정보입니다.")})
             continue
 
         path, name = payload.get("p"), payload.get("n")
         if payload.get("u") != user.id or not path or path in seen_paths:
-            rejected.append({"filename": name, "reason": "잘못된 업로드 정보입니다."})
+            rejected.append({"filename": name, "reason": _("잘못된 업로드 정보입니다.")})
             continue
         seen_paths.add(path)
 
         if Photo.query.filter_by(relative_path=path).first():
-            rejected.append({"filename": name, "reason": "이미 등록된 파일입니다."})
+            rejected.append({"filename": name, "reason": _("이미 등록된 파일입니다.")})
             continue
 
         blob = gcs_bucket.get_blob(path)
         if blob is None:
-            rejected.append({"filename": name, "reason": "업로드된 파일을 찾을 수 없습니다."})
+            rejected.append({"filename": name, "reason": _("업로드된 파일을 찾을 수 없습니다.")})
             continue
 
         size = int(blob.size or 0)
@@ -1788,18 +1806,18 @@ def api_upload_complete():
             app.logger.warning(f"업로드 파일 형식 확인 실패 ({path}): {exc}")
             head = b""
         if not is_allowed_image_type(blob.content_type) or not is_supported_content(head):
-            reason = unsupported_reason(sniff_image_format(head), name, blob.content_type or "")
+            reason = unsupported_message(sniff_image_format(head), name, blob.content_type or "")
         elif content_md5 and content_md5 in seen_md5:
-            reason = "같은 사진을 두 번 골랐어요."
+            reason = _("같은 사진을 두 번 골랐어요.")
         elif content_md5 and content_md5 in (dupes := existing_duplicates([content_md5])):
             reason = duplicate_reason(dupes[content_md5])
         elif not user.is_admin:
             if size > lim["max_file_bytes"]:
-                reason = f"파일 크기가 {app.config['MAX_FILE_MB']}MB를 초과합니다."
+                reason = _("파일 크기가 {max_mb}MB를 초과합니다.", max_mb=app.config["MAX_FILE_MB"])
             elif today_count + 1 > lim["max_files"]:
-                reason = "오늘 업로드 장수 한도를 초과했습니다."
+                reason = _("오늘 업로드 장수 한도를 초과했습니다.")
             elif today_size + size > lim["max_day_bytes"]:
-                reason = "오늘 업로드 용량 한도를 초과했습니다."
+                reason = _("오늘 업로드 용량 한도를 초과했습니다.")
         if reason:
             delete_file(path)
             rejected.append({"filename": name, "reason": reason})
@@ -1829,14 +1847,14 @@ def api_upload_complete():
 
     if not accepted:
         return json_error(
-            rejected[0]["reason"] if rejected else "업로드된 파일이 없습니다.",
+            rejected[0]["reason"] if rejected else _("업로드된 파일이 없습니다."),
             error_type="upload_rejected",
             rejected=rejected,
         )
 
-    message = f"{len(accepted)}개의 파일이 업로드되었습니다."
+    message = _("{n}개의 파일이 업로드되었습니다.", n=len(accepted))
     if rejected:
-        message += f" ({len(rejected)}개는 처리되지 않았습니다: {rejected[0]['reason']})"
+        message += " " + _("({n}개는 처리되지 않았습니다: {reason})", n=len(rejected), reason=rejected[0]["reason"])
     return jsonify({"success": True, "message": message, "count": len(accepted), "rejected": rejected})
 
 
@@ -1848,25 +1866,25 @@ def api_upload():
 
     taken_date_value = parse_date(request.form.get("taken_date"), default=local_today())
     if not taken_date_value:
-        return json_error("날짜 형식이 올바르지 않습니다.")
+        return json_error(_("날짜 형식이 올바르지 않습니다."))
     event_name = normalize_event_name(request.form.get("event_name"))
     tags = normalize_tags(request.form.get("tags"))
 
     files = [f for f in request.files.getlist("photos") if f and f.filename]
     if not files:
-        return json_error("파일을 선택해주세요.")
+        return json_error(_("파일을 선택해주세요."))
     if len(files) > app.config["MAX_FILES_PER_REQUEST"]:
-        return json_error(f"한 번에 최대 {app.config['MAX_FILES_PER_REQUEST']}개까지 업로드할 수 있습니다.")
+        return json_error(_("한 번에 최대 {n}개까지 업로드할 수 있습니다.", n=app.config["MAX_FILES_PER_REQUEST"]))
 
     file_items = []
     for f in files:
         data = f.read()
         if not data:
-            return json_error(f"빈 파일은 업로드할 수 없습니다. ({f.filename})")
+            return json_error(_("빈 파일은 업로드할 수 없습니다. ({name})", name=f.filename))
         # 서버를 거치는 업로드는 파일 내용을 직접 보므로 브라우저가 보낸 타입 대신 실제 형식을 사용
         fmt = sniff_image_format(data[:SNIFF_BYTES])
         if fmt not in SUPPORTED_FORMATS:
-            reason = unsupported_reason(fmt, f.filename, f.mimetype or "")
+            reason = unsupported_message(fmt, f.filename, f.mimetype or "")
             return json_error(f"{reason} ({f.filename})", error_type="invalid_type")
         file_items.append((f.filename, data, SNIFFED_MIME_TYPES[fmt]))
 
@@ -1878,7 +1896,7 @@ def api_upload():
         if digest in dupes:
             skipped.append({"filename": name, "reason": duplicate_reason(dupes[digest])})
         elif digest in seen_md5:
-            skipped.append({"filename": name, "reason": "같은 사진을 두 번 골랐어요."})
+            skipped.append({"filename": name, "reason": _("같은 사진을 두 번 골랐어요.")})
         else:
             seen_md5.add(digest)
             unique_items.append((name, data, content_type))
@@ -1920,21 +1938,21 @@ def api_upload():
         for path in saved_paths:
             delete_file(path)
         app.logger.error(f"업로드 실패: {exc}", exc_info=True)
-        return json_error("파일 저장 중 오류가 발생했습니다.", 500)
+        return json_error(_("파일 저장 중 오류가 발생했습니다."), 500)
 
     safe_process_photos(new_photos, data_by_path=data_by_path)
 
-    message = f"{len(file_items)}개의 파일이 업로드되었습니다."
+    message = _("{n}개의 파일이 업로드되었습니다.", n=len(file_items))
     if skipped:
-        message += f" ({len(skipped)}개는 이미 올라온 사진이라 제외했어요)"
+        message += " " + _("({n}개는 이미 올라온 사진이라 제외했어요)", n=len(skipped))
     return jsonify({"success": True, "message": message, "count": len(file_items), "rejected": skipped})
 
 
 @app.errorhandler(413)
-def too_large(_):
+def too_large(_err):
     if wants_json():
-        return json_error("요청 크기가 너무 큽니다.", 413, error_type="request_too_large")
-    flash("요청 크기가 너무 큽니다.", "error")
+        return json_error(_("요청 크기가 너무 큽니다."), 413, error_type="request_too_large")
+    flash(_("요청 크기가 너무 큽니다."), "error")
     return redirect(url_for("home"))
 
 
@@ -1964,12 +1982,12 @@ def auth_callback():
         token = oauth.google.authorize_access_token()
     except Exception as exc:
         app.logger.warning(f"OAuth 콜백 실패: {exc}")
-        flash("구글 로그인에 실패했습니다. 다시 시도해주세요.", "error")
+        flash(_("구글 로그인에 실패했습니다. 다시 시도해주세요."), "error")
         return redirect(url_for("home"))
 
     userinfo = token.get("userinfo")
     if not userinfo or not userinfo.get("email") or not userinfo.get("email_verified", False):
-        flash("구글 로그인에 실패했습니다. (인증된 이메일이 필요합니다)", "error")
+        flash(_("구글 로그인에 실패했습니다. (인증된 이메일이 필요합니다)"), "error")
         return redirect(url_for("home"))
 
     email = userinfo["email"].strip()
@@ -1995,14 +2013,14 @@ def auth_callback():
     # 세션 고정 공격 방지: 로그인 시 세션 초기화
     session.clear()
     session["user_id"] = user.id
-    flash("로그인되었습니다.", "success")
+    flash(_("로그인되었습니다."), "success")
     return redirect(url_for("home"))
 
 
 @app.route("/logout", methods=["GET", "POST"])
 def logout():
     session.clear()
-    flash("로그아웃되었습니다.", "success")
+    flash(_("로그아웃되었습니다."), "success")
     return redirect(url_for("home"))
 
 
