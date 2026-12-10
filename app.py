@@ -114,11 +114,6 @@ app.config.update(
     # SNS 가져오기에서 '공식' 태그를 붙일 계정 (쉼표로 구분, @ 없이)
     OFFICIAL_ACCOUNTS=os.getenv("OFFICIAL_ACCOUNTS", "dlwlrma,_IUofficial"),
     APP_TIMEZONE=os.getenv("APP_TIMEZONE", "Asia/Seoul"),
-    # 홈의 종이 팝업 장면(three.js). 0 이면 가벼운 CSS 팝업북만 씀
-    PAPER_HOME=os.getenv("PAPER_HOME", "1") != "0",
-    THREE_MODULE_URL=os.getenv(
-        "THREE_MODULE_URL", "https://cdn.jsdelivr.net/npm/three@0.187.0/build/three.module.js"
-    ),
     STORAGE_BACKEND=os.getenv("STORAGE_BACKEND", "local"),  # local or gcs
     GCS_BUCKET=os.getenv("GCS_BUCKET"),
     GCS_PROJECT=os.getenv("GCS_PROJECT"),
@@ -973,25 +968,9 @@ def quota_error(user: User, usage: tuple[int, int], sizes: list[int], names: lis
 # ---------------------------------------------------------------------------
 
 
-POPUP_SLOTS = 7
-
-
 @app.route("/")
 def home():
-    """홈: 승인된 사진 몇 장이 팝업북처럼 일어서는 화면 (썸네일만 사용해 가벼움)."""
-    popup_photos = (
-        Photo.query.filter(Photo.status == "approved", Photo.thumb_path.isnot(None))
-        .order_by(func.random())
-        .limit(POPUP_SLOTS)
-        .all()
-    )
-    return render_template(
-        "home.html",
-        user=current_user(),
-        popup_photos=popup_photos,
-        paper_home=app.config["PAPER_HOME"],
-        three_module_url=app.config["THREE_MODULE_URL"],
-    )
+    return render_template("home.html", user=current_user())
 
 
 @app.route("/archive")

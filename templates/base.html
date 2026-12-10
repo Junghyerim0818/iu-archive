@@ -9,7 +9,6 @@
   <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
   <!-- Vercel Web Analytics -->
   <script defer src="/_vercel/insights/script.js"></script>
-  {% block head %}{% endblock %}
 </head>
 <body {% if request.endpoint == 'home' %}class="home-page"{% endif %}>
   {% if request.endpoint == 'home' %}

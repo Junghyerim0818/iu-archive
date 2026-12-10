@@ -90,23 +90,6 @@ Flask + SQLAlchemy 기반 사진 아카이브. Vercel(서버리스)에 배포하
 | --- | --- |
 | `OFFICIAL_ACCOUNTS` | '공식' 태그를 붙일 계정, 쉼표로 구분 (기본 `dlwlrma,_IUofficial`) |
 
-## 홈 화면 (종이 팝업 장면)
-
-홈은 아카이브 사진(승인 + 썸네일 있는 것 중 무작위 7장)을 보여주는 팝업 화면이에요.
-
-- **종이 팝업 장면**: 마우스를 쓰는 넉넉한 PC(가로 900px 이상, WebGL2, 데이터 절약/동작 줄이기 꺼짐)에서는
-  three.js + [papercraft](https://github.com/xikhar/papercraft)(MIT, `static/papercraft/`에 포함)로 만든
-  밤의 종이 정원이 펼쳐지고, 사진들이 폴라로이드 카드로 차례로 일어서요. 드래그하면 살짝 둘러볼 수 있어요.
-  장면 코드는 `static/papercraft/home-scene.js` 하나이고, 라이브러리(`lib/`, `harness.js`)는 원본 그대로예요.
-- **CSS 팝업북**: 휴대폰/태블릿, 저사양 기기, 장면을 못 띄웠거나 9초 안에 안 뜰 때 쓰는 가벼운 버전이에요.
-- 45초 동안 아무 입력이 없으면 그리기를 멈추고, 마우스를 움직이면 다시 그려요.
-- 주소 뒤에 `?flat`을 붙이면 항상 CSS 팝업북, `?paper`를 붙이면 조건과 상관없이 종이 장면을 시도해요.
-
-| 변수 | 설명 |
-| --- | --- |
-| `PAPER_HOME` | `0`이면 종이 장면을 끄고 CSS 팝업북만 사용 (기본 `1`) |
-| `THREE_MODULE_URL` | three.js 모듈 주소 (기본 jsDelivr의 `three@0.187.0`) |
-
 ## 로컬 실행
 
 ```bash

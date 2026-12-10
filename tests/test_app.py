@@ -1,4 +1,3 @@
-import json
 import os
 import subprocess
 import sys
@@ -1127,36 +1126,3 @@ def test_archive_page_is_light_and_list_view_loads_separately(app_module, client
     assert "<span class=\"stat-value\">30개</span>" in html
     part = client.get("/archive/list").get_data(as_text=True)
     assert part.count('class="photo-item"') == 30 and "공연5" in part
-
-
-def test_home_popup_uses_approved_thumbnails_only(app_module, client, tmp_path):
-    uid = make_user(app_module)
-    approved = add_photo(app_module, uid, thumb_path="derived/v1/thumb/a.webp")
-    pending = add_photo(app_module, uid, status="pending", thumb_path="derived/v1/thumb/b.webp")
-    no_thumb = add_photo(app_module, uid)  # 썸네일이 아직 없으면 홈에서 지연 생성하지 않음
-    html = client.get("/").get_data(as_text=True)
-    assert f"/photos/{approved}/thumb" in html
-    assert f"/photos/{pending}/thumb" not in html and f"/photos/{no_thumb}/thumb" not in html
-    assert html.count('class="popup-piece"') == 7
-    assert html.count("is-placeholder") == 6
-    assert "wave-container" not in html
-
-def test_home_paper_scene_importmap(app_module, client):
-    html = client.get("/").get_data(as_text=True)
-    start = html.index('<script type="importmap">') + len('<script type="importmap">')
-    imports = json.loads(html[start:html.index("</script>", start)])["imports"]
-    assert imports["three"] == app_module.app.config["THREE_MODULE_URL"]
-    assert imports["papercraft/"] == "/static/papercraft/"
-    assert "/static/papercraft/home-scene.js" in html
-    # 끄면 CSS 팝업북만 (three.js 를 아예 불러오지 않음)
-    app_module.app.config["PAPER_HOME"] = False
-    html = client.get("/").get_data(as_text=True)
-    assert "importmap" not in html and "home-scene.js" not in html
-    assert html.count('class="popup-piece"') == 7
-
-
-def test_papercraft_static_files_served(client):
-    for path in ("home-scene.js", "harness.js", "lib/paperkit-3d.js", "examples/countryside.js"):
-        resp = client.get(f"/static/papercraft/{path}")
-        assert resp.status_code == 200, path
-        resp.close()
