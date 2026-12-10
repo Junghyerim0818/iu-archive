@@ -968,9 +968,19 @@ def quota_error(user: User, usage: tuple[int, int], sizes: list[int], names: lis
 # ---------------------------------------------------------------------------
 
 
+POPUP_SLOTS = 7
+
+
 @app.route("/")
 def home():
-    return render_template("home.html", user=current_user())
+    """홈: 승인된 사진 몇 장이 팝업북처럼 일어서는 화면 (썸네일만 사용해 가벼움)."""
+    popup_photos = (
+        Photo.query.filter(Photo.status == "approved", Photo.thumb_path.isnot(None))
+        .order_by(func.random())
+        .limit(POPUP_SLOTS)
+        .all()
+    )
+    return render_template("home.html", user=current_user(), popup_photos=popup_photos)
 
 
 @app.route("/archive")

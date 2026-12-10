@@ -1126,3 +1126,16 @@ def test_archive_page_is_light_and_list_view_loads_separately(app_module, client
     assert "<span class=\"stat-value\">30개</span>" in html
     part = client.get("/archive/list").get_data(as_text=True)
     assert part.count('class="photo-item"') == 30 and "공연5" in part
+
+
+def test_home_popup_uses_approved_thumbnails_only(app_module, client, tmp_path):
+    uid = make_user(app_module)
+    approved = add_photo(app_module, uid, thumb_path="derived/v1/thumb/a.webp")
+    pending = add_photo(app_module, uid, status="pending", thumb_path="derived/v1/thumb/b.webp")
+    no_thumb = add_photo(app_module, uid)  # 썸네일이 아직 없으면 홈에서 지연 생성하지 않음
+    html = client.get("/").get_data(as_text=True)
+    assert f"/photos/{approved}/thumb" in html
+    assert f"/photos/{pending}/thumb" not in html and f"/photos/{no_thumb}/thumb" not in html
+    assert html.count('class="popup-piece"') == 7
+    assert html.count("is-placeholder") == 6
+    assert "wave-container" not in html
