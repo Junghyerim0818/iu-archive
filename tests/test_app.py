@@ -1115,3 +1115,14 @@ def test_collect_requires_admin_and_rejects_bad_input(app_module, client, fake_s
     resp = client.post("/admin/collect/import", headers={"X-CSRF-Token": CSRF},
                        json={"images": ["https://a.com/page.html"]})
     assert resp.status_code == 400 and resp.get_json()["results"][0]["reason"] == "이미지 파일이 아니에요."
+
+
+def test_archive_page_is_light_and_list_view_loads_separately(app_module, client):
+    uid = make_user(app_module)
+    for i in range(30):
+        add_photo(app_module, uid, event_name=f"공연{i}")
+    html = client.get("/archive").get_data(as_text=True)
+    assert "공연5" not in html  # 사진 목록은 첫 HTML 에 넣지 않음
+    assert "<span class=\"stat-value\">30개</span>" in html
+    part = client.get("/archive/list").get_data(as_text=True)
+    assert part.count('class="photo-item"') == 30 and "공연5" in part

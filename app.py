@@ -975,27 +975,30 @@ def home():
 
 @app.route("/archive")
 def archive():
+    """갤러리 틀만 내려주고 사진은 API 로 나눠 받음 (사진이 많아도 첫 진입이 가벼움)."""
+    approved = Photo.query.filter(Photo.status == "approved")
+    seven_days_ago = datetime.utcnow() - timedelta(days=7)
+    return render_template(
+        "archive.html",
+        user=current_user(),
+        total_count=approved.count(),
+        new_count=approved.filter(Photo.created_at >= seven_days_ago).count(),
+    )
+
+
+@app.route("/archive/list")
+def archive_list():
+    """'날짜별' 보기 목록 (처음 열 때만 불러옴): 년도 > 월 > 일."""
     approved = (
         Photo.query.filter_by(status="approved")
         .order_by(Photo.taken_date.desc(), Photo.created_at.desc())
         .all()
     )
-    seven_days_ago = datetime.utcnow() - timedelta(days=7)
-    new_count = sum(1 for p in approved if p.created_at and p.created_at >= seven_days_ago)
-
-    # 년도 > 월 > 일 계층 구조로 그룹화
     years_dict: dict = {}
     for photo in approved:
         d = photo.taken_date
         years_dict.setdefault(d.year, {}).setdefault(d.month, {}).setdefault(d.day, []).append(photo)
-
-    return render_template(
-        "archive.html",
-        years_dict=years_dict,
-        user=current_user(),
-        total_count=len(approved),
-        new_count=new_count,
-    )
+    return render_template("_archive_list.html", years_dict=years_dict)
 
 
 @app.route("/upload", methods=["GET"])

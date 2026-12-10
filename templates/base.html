@@ -242,30 +242,28 @@
       });
 
       // 부드러운 애니메이션 (탄성 효과)
+      // - left/top 대신 transform 으로 움직여서 매 프레임 레이아웃 계산을 하지 않음
+      // - 커서가 목표 위치에 도착하면 멈추고, 마우스가 움직일 때만 다시 돌림 (가만히 있을 땐 CPU 0)
+      let rafId = null;
+      function placeCursor() {
+        cursor.style.transform = `translate3d(${cursorX}px, ${cursorY}px, 0) translate(-50%, -50%)`;
+      }
       function animateCursor() {
-        // 현재 위치와 목표 위치의 차이 계산
         const dx = mouseX - cursorX;
         const dy = mouseY - cursorY;
-        
-        // 탄성 효과를 위한 easing (0.1 = 딜레이 정도, 낮을수록 더 빠르게)
         cursorX += dx * 0.15;
         cursorY += dy * 0.15;
-        
-        // 커서 위치 업데이트
-        cursor.style.left = cursorX + 'px';
-        cursor.style.top = cursorY + 'px';
-        
-        requestAnimationFrame(animateCursor);
+        placeCursor();
+        rafId = Math.abs(dx) + Math.abs(dy) > 0.3 ? requestAnimationFrame(animateCursor) : null;
       }
+      document.addEventListener('mousemove', () => {
+        if (!rafId) rafId = requestAnimationFrame(animateCursor);
+      }, { passive: true });
 
       // 초기 위치 설정
-      cursorX = window.innerWidth / 2;
-      cursorY = window.innerHeight / 2;
-      cursor.style.left = cursorX + 'px';
-      cursor.style.top = cursorY + 'px';
-
-      // 애니메이션 시작
-      animateCursor();
+      mouseX = cursorX = window.innerWidth / 2;
+      mouseY = cursorY = window.innerHeight / 2;
+      placeCursor();
     })();
 
     // 한영 변환 기능

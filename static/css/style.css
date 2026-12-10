@@ -152,6 +152,8 @@ body::-webkit-scrollbar {
 /* 마우스 따라다니는 원 */
 .custom-cursor {
   position: fixed;
+  left: 0;
+  top: 0;
   width: 20px;
   height: 20px;
   border: 2px solid rgba(255, 255, 255, 0.8);
@@ -1243,6 +1245,9 @@ h1.iu-title {
   display: flex;
   flex-direction: column;
   gap: 1.5rem;
+  /* 화면 밖 섹션은 그리지 않음 → 사진이 많아도 스크롤이 가벼움 */
+  content-visibility: auto;
+  contain-intrinsic-size: auto 800px;
 }
 
 .gallery-date-header {
@@ -1281,6 +1286,20 @@ h1.iu-title {
   height: 100%;
   object-fit: cover;
   display: block;
+  transition: opacity 0.35s ease;
+}
+
+/* 사진을 받는 동안: 은은한 자리 표시(움직이지 않아서 비용 없음), 다 받으면 한 번 부드럽게 나타남 */
+.gallery-photo-item.is-loading {
+  background: linear-gradient(135deg, rgba(255, 255, 255, 0.03), rgba(255, 255, 255, 0.08));
+}
+.gallery-photo-item.is-loading img { opacity: 0; }
+
+.gallery-sentinel { height: 1px; }
+.list-view-loading {
+  padding: 40px 0;
+  text-align: center;
+  color: var(--text-gray);
 }
 
 .loading-indicator {

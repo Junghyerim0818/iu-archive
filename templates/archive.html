@@ -107,56 +107,7 @@
     <!-- 날짜별 리스트 뷰 -->
     <div class="archive-list-view" id="listView" style="display: none;">
       <div class="archive-container">
-      {% if years_dict %}
-        {% for year, months in years_dict.items()|sort(reverse=True) %}
-          <div class="date-accordion">
-            <div class="year-item" data-year="{{ year }}">
-              <div class="year-header" onclick="toggleYear({{ year }})">
-                <span class="year-title">{{ year }}년</span>
-                <span class="expand-icon">▶</span>
-              </div>
-              <div class="year-content">
-                <div class="month-list">
-                  {% for month, days in months.items()|sort(reverse=True) %}
-                    <div class="month-item" data-month="{{ year }}-{{ month }}">
-                      <div class="month-header" onclick="toggleMonth({{ year }}, {{ month }})">
-                        <span class="month-title">{{ month }}월</span>
-                        <span class="expand-icon">▶</span>
-                      </div>
-                      <div class="month-content">
-                        <div class="day-list">
-                          {% for day, photos in days.items()|sort(reverse=True) %}
-                            <div class="day-item">
-                              <div class="day-header" onclick="toggleDay({{ year }}, {{ month }}, {{ day }})">
-                                <span class="day-title">{{ day }}일 ({{ photos|length }}개)</span>
-                                <span class="expand-icon">▶</span>
-                              </div>
-                              <div class="day-content" style="display: none;">
-                                {% for photo in photos %}
-                                  <div class="photo-item" data-photo-id="{{ photo.id }}">
-                                    <img src="{{ thumb_url(photo) }}" data-full="{{ display_url(photo) }}" alt="{{ photo.event_name }}" loading="lazy" decoding="async">
-                                    <div class="photo-info">
-                                      {{ photo.event_name or '기타' }}
-                                    </div>
-                                  </div>
-                                {% endfor %}
-                              </div>
-                            </div>
-                          {% endfor %}
-                        </div>
-                      </div>
-                    </div>
-                  {% endfor %}
-                </div>
-              </div>
-            </div>
-          </div>
-        {% endfor %}
-      {% else %}
-        <div class="empty-state">
-          <p>아직 승인된 사진이 없습니다.</p>
-        </div>
-      {% endif %}
+      <div id="listViewBody" class="list-view-loading">날짜별 목록을 불러오는 중...</div>
       </div>
     </div>
   </div>
@@ -236,13 +187,30 @@ function initializeListViewModel() {
 
 // 날짜별 리스트 뷰로 전환할 때 초기화
 const originalSwitchView = switchView;
+let listViewLoaded = null;
+function ensureListView() {
+  // 날짜별 목록은 처음 열 때만 서버에서 받아옴 (아카이브 첫 진입을 가볍게)
+  if (!listViewLoaded) {
+    listViewLoaded = fetch('/archive/list')
+      .then(res => (res.ok ? res.text() : Promise.reject(new Error(`HTTP ${res.status}`))))
+      .then(html => {
+        const body = document.getElementById('listViewBody');
+        body.classList.remove('list-view-loading');
+        body.innerHTML = html; // 서버에서 자동 이스케이프된 템플릿
+      })
+      .catch(err => {
+        listViewLoaded = null;
+        document.getElementById('listViewBody').textContent = '목록을 불러오지 못했어요. 다시 눌러 주세요.';
+        throw err;
+      });
+  }
+  return listViewLoaded;
+}
+
 switchView = function(view) {
   originalSwitchView(view);
   if (view === 'list') {
-    // 약간의 지연 후 초기화 (DOM이 완전히 렌더링된 후)
-    setTimeout(() => {
-      initializeListViewModel();
-    }, 100);
+    ensureListView().then(() => initializeListViewModel()).catch(() => {});
   }
 };
 
@@ -502,7 +470,7 @@ function loadGalleryPhotos() {
     .then(data => {
       // 첫 페이지이고 사진이 없을 때
       if (currentPage === 1 && data.photos.length === 0) {
-        galleryContainer.innerHTML = '';
+        resetGalleryDom();
         galleryEmptyState.style.display = 'block';
         const emptyText = document.createElement('p');
         emptyText.textContent = selectedTags.length > 0
@@ -511,21 +479,22 @@ function loadGalleryPhotos() {
         galleryEmptyState.replaceChildren(emptyText);
         hasMore = false;
       } else if (data.photos.length > 0) {
-        // 날짜별로 그룹화
+        // 날짜별로 그룹화 (이미 받은 사진은 건너뜀)
+        const fresh = [];
         data.photos.forEach(photo => {
           const dateKey = photo.taken_date || 'no-date';
           if (!photosByDate[dateKey]) {
             photosByDate[dateKey] = [];
           }
-          // 중복 방지
           if (!photosByDate[dateKey].some(p => p.id === photo.id)) {
             photosByDate[dateKey].push(photo);
             loadedPhotos.push(photo);
+            fresh.push(photo);
           }
         });
         
-        // 갤러리 렌더링
-        renderGallery();
+        if (currentPage === 1) resetGalleryDom();
+        appendToGallery(fresh);
         
         hasMore = data.has_more;
         currentPage++;
@@ -535,6 +504,8 @@ function loadGalleryPhotos() {
       
       isLoading = false;
       loadingIndicator.style.display = 'none';
+      // 화면이 아직 안 찼으면 이어서 불러오기
+      requestAnimationFrame(checkLoadMore);
     })
     .catch(error => {
       console.error('Error loading photos:', error);
@@ -547,183 +518,190 @@ function loadGalleryPhotos() {
     });
 }
 
-function renderGallery() {
-  galleryContainer.innerHTML = '';
-  
-  // 모든 사진을 순서대로 저장 (이미지 모달 네비게이션용)
-  allPhotosList = [];
-  
-  // 날짜별로 정렬 (최신순)
-  const sortedDates = Object.keys(photosByDate).sort((a, b) => {
-    if (a === 'no-date') return 1;
-    if (b === 'no-date') return -1;
-    return new Date(b) - new Date(a);
-  });
-  
-  // 날짜순일 때만 날짜별로 묶고, 랜덤/다운로드순은 서버가 준 순서 그대로 보여줌
-  const groups = currentSort === 'date'
-    ? sortedDates.map(dateKey => ({ label: formatDate(dateKey), photos: photosByDate[dateKey] }))
-    : [{ label: null, photos: loadedPhotos }];
+// 갤러리 섹션: 키(날짜 또는 '__all__') → 사진 그리드
+let gallerySections = new Map();
 
-  groups.forEach(group => {
-    const photos = group.photos;
-    
-    // 날짜 섹션 생성
+function resetGalleryDom() {
+  galleryContainer.replaceChildren();
+  gallerySections = new Map();
+  allPhotosList = [];
+}
+
+function gridFor(photo) {
+  // 날짜순일 때만 날짜별로 묶고, 랜덤/다운로드순은 서버가 준 순서 그대로 보여줌
+  const key = currentSort === 'date' ? (photo.taken_date || 'no-date') : '__all__';
+  let grid = gallerySections.get(key);
+  if (!grid) {
     const dateSection = document.createElement('div');
     dateSection.className = 'gallery-date-section';
-    
-    if (group.label) {
+    if (key !== '__all__') {
       const dateHeader = document.createElement('div');
       dateHeader.className = 'gallery-date-header';
-      dateHeader.textContent = group.label;
+      dateHeader.textContent = formatDate(key === 'no-date' ? null : key);
       dateSection.appendChild(dateHeader);
     }
-    
-    // 사진 그리드 생성
-    const photoGrid = document.createElement('div');
-    photoGrid.className = 'gallery-photo-grid';
-    
-    photos.forEach((photo, photoIndex) => {
-      // 전체 사진 목록에 추가
-      const globalIndex = allPhotosList.length;
-      allPhotosList.push(photo);
-      
-      const photoItem = document.createElement('div');
-      photoItem.className = 'gallery-photo-item';
-      photoItem.dataset.photoId = photo.id;
-      photoItem.dataset.photoIndex = globalIndex;
-      
-      // 선택 상태 확인
-      if (selectedPhotoIds.has(photo.id)) {
-        photoItem.classList.add('selected');
-      }
-      
-      const img = document.createElement('img');
-      img.src = photo.thumb_url || photo.url;
-      img.alt = photo.event_name || '';
-      img.loading = 'lazy';
-      img.decoding = 'async';
-      img.onerror = () => {
-        // 썸네일을 못 불러오면 원본으로 대체
-        img.onerror = null;
-        img.src = `/photos/${photo.id}/image`;
-      };
-      photoItem.appendChild(img);
-      
-      // 선택 표시 (체크박스)
-      if (selectionMode) {
-        const checkmark = document.createElement('div');
-        checkmark.className = 'photo-checkmark';
-        checkmark.innerHTML = '✓';
-        photoItem.appendChild(checkmark);
-      }
-      
-      // 꾹 누르기 (long press) 이벤트 - 3초간 누르면 선택 모드 활성화
-      let pressTimer = null;
-      let hasEnteredSelectionMode = false;
-      let clickPrevented = false;
-      
-      photoItem.addEventListener('mousedown', (e) => {
-        if (!selectionMode) {
-          hasEnteredSelectionMode = false;
-          clickPrevented = false;
-          pressTimer = setTimeout(() => {
-            enterSelectionMode(photo.id, photoItem);
-            pressTimer = null;
-            hasEnteredSelectionMode = true;
-            clickPrevented = true;
-          }, 3000); // 3초
-        }
-      });
-      
-      photoItem.addEventListener('mouseup', (e) => {
-        if (pressTimer && !hasEnteredSelectionMode) {
-          clearTimeout(pressTimer);
-          pressTimer = null;
-        }
-      });
-      
-      photoItem.addEventListener('mouseleave', () => {
-        if (pressTimer && !hasEnteredSelectionMode) {
-          clearTimeout(pressTimer);
-          pressTimer = null;
-        }
-      });
-      
-      // 터치 이벤트 (모바일)
-      photoItem.addEventListener('touchstart', (e) => {
-        if (!selectionMode) {
-          hasEnteredSelectionMode = false;
-          clickPrevented = false;
-          pressTimer = setTimeout(() => {
-            enterSelectionMode(photo.id, photoItem);
-            pressTimer = null;
-            hasEnteredSelectionMode = true;
-            clickPrevented = true;
-          }, 3000); // 3초
-        }
-      });
-      
-      photoItem.addEventListener('touchend', (e) => {
-        // 선택 모드가 활성화되지 않았을 때만 타이머 클리어
-        if (pressTimer && !hasEnteredSelectionMode) {
-          clearTimeout(pressTimer);
-          pressTimer = null;
-        }
-        // 선택 모드가 활성화되었다면 상태 유지 (아무것도 하지 않음)
-      });
-      
-      photoItem.addEventListener('touchcancel', () => {
-        if (pressTimer && !hasEnteredSelectionMode) {
-          clearTimeout(pressTimer);
-          pressTimer = null;
-        }
-      });
-      
-      // 클릭 이벤트
-      photoItem.addEventListener('click', (e) => {
-        if (clickPrevented) {
-          e.preventDefault();
-          e.stopPropagation();
-          clickPrevented = false;
-          return;
-        }
-        
-        if (selectionMode) {
-          togglePhotoSelection(photo.id, photoItem);
-        } else {
-          openImageModal(photo.url, photo.event_name || '', globalIndex, allPhotosList);
-        }
-      });
-      
-      photoGrid.appendChild(photoItem);
-    });
-    
-    dateSection.appendChild(photoGrid);
+    grid = document.createElement('div');
+    grid.className = 'gallery-photo-grid';
+    dateSection.appendChild(grid);
     galleryContainer.appendChild(dateSection);
+    gallerySections.set(key, grid);
+  }
+  return grid;
+}
+
+// 새로 받은 사진만 덧붙임 (이미 보이는 사진은 다시 그리지 않아서 깜빡이지 않음)
+function appendToGallery(photos) {
+  const fragments = new Map();
+  photos.forEach(photo => {
+    const globalIndex = allPhotosList.length;
+    allPhotosList.push(photo);
+    const grid = gridFor(photo);
+    if (!fragments.has(grid)) fragments.set(grid, document.createDocumentFragment());
+    fragments.get(grid).appendChild(buildPhotoItem(photo, globalIndex));
   });
+  fragments.forEach((fragment, grid) => grid.appendChild(fragment));
 }
 
-// 스크롤 감지
-let scrollTimeout;
-function handleScroll() {
-  clearTimeout(scrollTimeout);
-  scrollTimeout = setTimeout(() => {
-    // 갤러리 뷰가 활성화되어 있고, 더 불러올 사진이 있을 때만
-    if (galleryView.style.display !== 'none' && hasMore && !isLoading) {
-      const scrollTop = window.pageYOffset || document.documentElement.scrollTop;
-      const windowHeight = window.innerHeight;
-      const documentHeight = document.documentElement.scrollHeight;
-      
-      // 하단에서 300px 전에 도달하면 다음 페이지 로드
-      if (documentHeight - (scrollTop + windowHeight) < 300) {
-        loadGalleryPhotos();
-      }
+function buildPhotoItem(photo, globalIndex) {
+  const photoItem = document.createElement('div');
+  photoItem.className = 'gallery-photo-item';
+  photoItem.dataset.photoId = photo.id;
+  photoItem.dataset.photoIndex = globalIndex;
+  
+  // 선택 상태 확인
+  if (selectedPhotoIds.has(photo.id)) {
+    photoItem.classList.add('selected');
+  }
+  
+  // 자리 표시(은은한 반짝임) 위에서 사진이 다 받아지면 부드럽게 나타남
+  photoItem.classList.add('is-loading');
+  const img = document.createElement('img');
+  img.alt = photo.event_name || '';
+  img.decoding = 'async';
+  if (globalIndex < 12) {
+    // 첫 화면 사진은 먼저 받기
+    img.loading = 'eager';
+    img.fetchPriority = 'high';
+  } else {
+    img.loading = 'lazy';
+  }
+  const showImage = () => photoItem.classList.remove('is-loading');
+  img.addEventListener('load', showImage);
+  img.onerror = () => {
+    // 썸네일을 못 불러오면 원본으로 대체
+    img.onerror = showImage;
+    img.src = `/photos/${photo.id}/image`;
+  };
+  img.src = photo.thumb_url || photo.url;
+  photoItem.appendChild(img);
+  
+  // 선택 표시 (체크박스)
+  if (selectionMode) {
+    const checkmark = document.createElement('div');
+    checkmark.className = 'photo-checkmark';
+    checkmark.innerHTML = '✓';
+    photoItem.appendChild(checkmark);
+  }
+  
+  // 꾹 누르기 (long press) 이벤트 - 3초간 누르면 선택 모드 활성화
+  let pressTimer = null;
+  let hasEnteredSelectionMode = false;
+  let clickPrevented = false;
+  
+  photoItem.addEventListener('mousedown', (e) => {
+    if (!selectionMode) {
+      hasEnteredSelectionMode = false;
+      clickPrevented = false;
+      pressTimer = setTimeout(() => {
+        enterSelectionMode(photo.id, photoItem);
+        pressTimer = null;
+        hasEnteredSelectionMode = true;
+        clickPrevented = true;
+      }, 3000); // 3초
     }
-  }, 100);
+  });
+  
+  photoItem.addEventListener('mouseup', (e) => {
+    if (pressTimer && !hasEnteredSelectionMode) {
+      clearTimeout(pressTimer);
+      pressTimer = null;
+    }
+  });
+  
+  photoItem.addEventListener('mouseleave', () => {
+    if (pressTimer && !hasEnteredSelectionMode) {
+      clearTimeout(pressTimer);
+      pressTimer = null;
+    }
+  });
+  
+  // 터치 이벤트 (모바일)
+  photoItem.addEventListener('touchstart', (e) => {
+    if (!selectionMode) {
+      hasEnteredSelectionMode = false;
+      clickPrevented = false;
+      pressTimer = setTimeout(() => {
+        enterSelectionMode(photo.id, photoItem);
+        pressTimer = null;
+        hasEnteredSelectionMode = true;
+        clickPrevented = true;
+      }, 3000); // 3초
+    }
+  });
+  
+  photoItem.addEventListener('touchend', (e) => {
+    // 선택 모드가 활성화되지 않았을 때만 타이머 클리어
+    if (pressTimer && !hasEnteredSelectionMode) {
+      clearTimeout(pressTimer);
+      pressTimer = null;
+    }
+    // 선택 모드가 활성화되었다면 상태 유지 (아무것도 하지 않음)
+  });
+  
+  photoItem.addEventListener('touchcancel', () => {
+    if (pressTimer && !hasEnteredSelectionMode) {
+      clearTimeout(pressTimer);
+      pressTimer = null;
+    }
+  });
+  
+  // 클릭 이벤트
+  photoItem.addEventListener('click', (e) => {
+    if (clickPrevented) {
+      e.preventDefault();
+      e.stopPropagation();
+      clickPrevented = false;
+      return;
+    }
+    
+    if (selectionMode) {
+      togglePhotoSelection(photo.id, photoItem);
+    } else {
+      openImageModal(photo.url, photo.event_name || '', globalIndex, allPhotosList);
+    }
+  });
+  
+  return photoItem;
 }
 
-window.addEventListener('scroll', handleScroll);
+// 무한 스크롤: 바닥에 닿기 전에(1200px 앞) 다음 페이지를 미리 불러옴
+const gallerySentinel = document.createElement('div');
+gallerySentinel.className = 'gallery-sentinel';
+galleryContainer.after(gallerySentinel);
+
+function checkLoadMore() {
+  if (galleryView.style.display === 'none' || !hasMore || isLoading) return;
+  const rect = gallerySentinel.getBoundingClientRect();
+  if (rect.top - window.innerHeight < 1200) loadGalleryPhotos();
+}
+
+if ('IntersectionObserver' in window) {
+  new IntersectionObserver(entries => {
+    if (entries.some(e => e.isIntersecting)) checkLoadMore();
+  }, { rootMargin: '0px 0px 1200px 0px' }).observe(gallerySentinel);
+} else {
+  window.addEventListener('scroll', () => requestAnimationFrame(checkLoadMore), { passive: true });
+}
 
 // 이미지 모달 네비게이션 함수들
 window.setImageModalData = function(index, photoList) {
