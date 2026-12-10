@@ -1,9 +1,16 @@
 {% extends "base.html" %}
+{% block head %}
+  {% if paper_home %}
+    {# 종이 팝업 장면(three.js)이 쓰는 모듈 주소. 실제로 불러오는 건 성능이 되는 PC에서만 #}
+    <script type="importmap">{{ {"imports": {"three": three_module_url, "papercraft/": url_for('static', filename='papercraft/')}}|tojson }}</script>
+  {% endif %}
+{% endblock %}
 {% block content %}
   {#
-    팝업북: 책이 펼쳐지면서 승인된 사진이 폴라로이드 카드로 하나씩 일어선다.
-    - 순수 CSS 3D (라이브러리 없음). 썸네일을 다 받은 뒤에 펼쳐서 끊기지 않음
-    - 마우스를 움직일 때만 책이 살짝 기울고, 가만히 있으면 아무 계산도 하지 않음
+    홈 화면은 두 가지 중 하나로 보여요.
+    1) 종이 팝업 장면 (three.js + papercraft): 마우스를 쓰는 넉넉한 PC. 밤의 종이 정원에 사진이 폴라로이드로 일어섬
+    2) CSS 팝업북 (라이브러리 없음): 휴대폰/태블릿, 저사양, 동작 줄이기 설정, 또는 1)이 실패/지연될 때
+    주소 뒤에 ?flat 을 붙이면 항상 2), ?paper 를 붙이면 조건과 상관없이 1)을 시도해요.
   #}
   {% set slots = [
     {"x": 50, "y": 40, "w": 19, "turn": 0, "lean": -86, "delay": 0.55},
@@ -59,17 +66,57 @@
   const book = document.getElementById('popupBook');
   const cta = document.getElementById('ctaContainer');
   const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const params = new URLSearchParams(location.search);
 
-  // 썸네일을 다 받은 뒤(최대 1.2초 기다림) 책을 펼침 → 사진이 뚝뚝 끊겨 나타나지 않음
-  const images = Array.from(scene.querySelectorAll('img'));
-  const ready = Promise.all(images.map(img => (img.decode ? img.decode() : Promise.resolve()).catch(() => {})));
-  const timeout = new Promise(resolve => setTimeout(resolve, 1200));
-  Promise.race([ready, timeout]).then(() => {
-    requestAnimationFrame(() => scene.classList.add('is-open'));
-    setTimeout(() => cta && cta.classList.add('visible'), reduceMotion ? 0 : 1500);
-  });
+  // 종이 장면을 돌릴 만한 환경인지 (아니면 가벼운 CSS 팝업북)
+  function paperCapable() {
+    if (!{{ 'true' if paper_home else 'false' }} || params.has('flat')) return false;
+    if (params.has('paper')) return true;
+    if (reduceMotion) return false;
+    if (!matchMedia('(pointer: fine)').matches || innerWidth < 900 || innerHeight < 560) return false;
+    const nav = navigator;
+    if (nav.connection && nav.connection.saveData) return false;
+    if (nav.deviceMemory && nav.deviceMemory < 4) return false;
+    if (nav.hardwareConcurrency && nav.hardwareConcurrency < 4) return false;
+    try { return !!document.createElement('canvas').getContext('webgl2'); } catch (e) { return false; }
+  }
 
-  if (reduceMotion) return;
+  // CSS 팝업북 펼치기: 썸네일을 다 받은 뒤(최대 1.2초 기다림) 펼침 → 사진이 뚝뚝 끊겨 나타나지 않음
+  let flatOpened = false;
+  function openFlat() {
+    if (flatOpened) return;
+    flatOpened = true;
+    const images = Array.from(scene.querySelectorAll('img'));
+    const ready = Promise.all(images.map(img => (img.decode ? img.decode() : Promise.resolve()).catch(() => {})));
+    const timeout = new Promise(resolve => setTimeout(resolve, 1200));
+    Promise.race([ready, timeout]).then(() => {
+      requestAnimationFrame(() => scene.classList.add('is-open'));
+      setTimeout(() => cta && cta.classList.add('visible'), reduceMotion ? 0 : 1500);
+    });
+  }
+
+  const usePaper = paperCapable();
+  if (usePaper) {
+    document.body.classList.add('paper-mode');
+    window.__homePaper = {
+      photos: Array.from(scene.querySelectorAll('img')).map(img => img.currentSrc || img.src),
+      ready() {
+        document.body.classList.add('paper-ready');
+        setTimeout(() => cta && cta.classList.add('visible'), 1600);
+      },
+      fail(err) {
+        if (err) console.warn('종이 장면을 띄우지 못해 CSS 팝업북으로 보여요:', err);
+        document.body.classList.remove('paper-mode', 'paper-ready');
+        openFlat();
+      },
+    };
+    // 네트워크가 느려 장면이 9초 안에 안 뜨면 CSS 팝업북부터 보여줌 (나중에 뜨면 자연스럽게 바뀜)
+    setTimeout(() => { if (!document.body.classList.contains('paper-ready')) openFlat(); }, 9000);
+  } else {
+    openFlat();
+  }
+
+  if (reduceMotion || usePaper) return;
 
   // 마우스를 따라 책이 살짝 기울기 (움직일 때만 계산)
   let targetX = 0, targetY = 0, curX = 0, curY = 0, raf = null;
@@ -87,4 +134,33 @@
   }, { passive: true });
 })();
 </script>
+{% if paper_home %}
+<script type="module">
+  // 종이 장면: 화면을 먼저 그린 뒤 불러와서 만들고, 다 만들어지면 서서히 나타나며 카드가 일어섬
+  const home = window.__homePaper;
+  if (home) {
+    const idle = () => new Promise(r => (window.requestIdleCallback ? requestIdleCallback(r, { timeout: 600 }) : setTimeout(r, 60)));
+    try {
+      const mod = await import({{ url_for('static', filename='papercraft/home-scene.js')|tojson }});
+      await idle();
+      const stage = await mod.mountHomeScene({ photos: home.photos });
+      requestAnimationFrame(() => {
+        home.ready();
+        stage.open(0.35);
+      });
+      // 한동안 아무 입력이 없으면 그리기를 멈춰 노트북 배터리/팬을 아끼고, 움직이면 바로 다시 그림
+      let idleTimer = null, paused = false;
+      const wake = () => {
+        if (paused) { paused = false; stage.resume(); }
+        clearTimeout(idleTimer);
+        idleTimer = setTimeout(() => { paused = true; stage.pause(); }, 45000);
+      };
+      ['pointermove', 'pointerdown', 'keydown', 'wheel'].forEach(t => addEventListener(t, wake, { passive: true }));
+      wake();
+    } catch (err) {
+      home.fail(err);
+    }
+  }
+</script>
+{% endif %}
 {% endblock %}

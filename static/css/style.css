@@ -3932,3 +3932,20 @@ h1.iu-title {
   .popup-piece,
   .popup-shadow { transition: none !important; }
 }
+
+/* 홈: 종이 팝업 장면 (three.js 캔버스). 다 만들어지면 서서히 나타나고 CSS 팝업북은 물러남 */
+.paper-home-canvas {
+  position: fixed !important;
+  left: 0 !important;
+  top: 0 !important;
+  z-index: 0;
+  opacity: 0;
+  transition: opacity 0.9s ease;
+  cursor: grab;
+  touch-action: none;
+}
+.paper-home-canvas:active { cursor: grabbing; }
+body.paper-ready .paper-home-canvas { opacity: 1; }
+body.paper-mode .popup-scene { transition: opacity 0.6s ease; }
+body.paper-ready .popup-scene { opacity: 0; }
+body.paper-mode .iu-container { pointer-events: none; }

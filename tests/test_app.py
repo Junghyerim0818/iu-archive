@@ -1,3 +1,4 @@
+import json
 import os
 import subprocess
 import sys
@@ -1139,3 +1140,23 @@ def test_home_popup_uses_approved_thumbnails_only(app_module, client, tmp_path):
     assert html.count('class="popup-piece"') == 7
     assert html.count("is-placeholder") == 6
     assert "wave-container" not in html
+
+def test_home_paper_scene_importmap(app_module, client):
+    html = client.get("/").get_data(as_text=True)
+    start = html.index('<script type="importmap">') + len('<script type="importmap">')
+    imports = json.loads(html[start:html.index("</script>", start)])["imports"]
+    assert imports["three"] == app_module.app.config["THREE_MODULE_URL"]
+    assert imports["papercraft/"] == "/static/papercraft/"
+    assert "/static/papercraft/home-scene.js" in html
+    # 끄면 CSS 팝업북만 (three.js 를 아예 불러오지 않음)
+    app_module.app.config["PAPER_HOME"] = False
+    html = client.get("/").get_data(as_text=True)
+    assert "importmap" not in html and "home-scene.js" not in html
+    assert html.count('class="popup-piece"') == 7
+
+
+def test_papercraft_static_files_served(client):
+    for path in ("home-scene.js", "harness.js", "lib/paperkit-3d.js", "examples/countryside.js"):
+        resp = client.get(f"/static/papercraft/{path}")
+        assert resp.status_code == 200, path
+        resp.close()
