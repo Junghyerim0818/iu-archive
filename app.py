@@ -20,7 +20,8 @@ from flask import (
 )
 from flask_sqlalchemy import SQLAlchemy
 from sqlalchemy.pool import NullPool
-from sqlalchemy import inspect, text
+from sqlalchemy import BigInteger, cast, inspect, text
+from sqlalchemy.orm import load_only
 from werkzeug.utils import secure_filename
 from google.cloud import storage
 from google.oauth2 import service_account
@@ -177,18 +178,10 @@ def ensure_schema_before_request():
             _schema_initialized = True
         return
     
-    # 이미 초기화되었고 테이블이 존재하면 건너뜀
+    # 이미 초기화되었으면 매 요청마다 DB를 다시 확인하지 않음
     if _schema_initialized:
-        try:
-            if check_tables_exist():
-                return
-            else:
-                # 테이블이 없으면 다시 초기화 시도
-                app.logger.warning("테이블이 없어 재초기화 시도")
-                _schema_initialized = False
-        except Exception:
-            pass
-    
+        return
+
     try:
         # 테이블이 이미 존재하는지 확인
         if not check_tables_exist():
@@ -375,65 +368,60 @@ def process_file_upload_async(file_data: bytes, filename: str, relative_path: st
 
 @app.route("/")
 def home():
-    # 랜덤 사진들을 모자이크용으로 가져오기
-    import random
-    all_approved = Photo.query.filter_by(status="approved").all()
-    # 랜덤으로 최대 50개 선택 (없으면 빈 리스트)
-    if len(all_approved) > 0:
-        random_photos = random.sample(all_approved, min(len(all_approved), 50))
-    else:
-        random_photos = []
-    
-    return render_template("home.html", random_photos=random_photos, user=current_user())
+    # 홈 템플릿은 사진 데이터를 쓰지 않으므로 DB 조회 없음
+    return render_template("home.html", user=current_user())
 
 
 @app.route("/archive")
 def archive():
+    # 통계만 조회 (사진 목록은 API / 리스트 뷰에서 필요할 때 로드)
+    from datetime import timedelta
+
+    approved_query = Photo.query.filter_by(status="approved")
+    total_count = approved_query.count()
+
+    # 신규 사진: 최근 7일 내에 승인된 사진 (created_at 기준)
+    seven_days_ago = datetime.utcnow() - timedelta(days=7)
+    new_count = approved_query.filter(Photo.created_at >= seven_days_ago).count()
+
+    return render_template(
+        "archive.html",
+        user=current_user(),
+        total_count=total_count,
+        new_count=new_count,
+    )
+
+
+@app.route("/archive/list")
+def archive_list():
+    """날짜별 리스트 뷰 HTML 조각 (리스트 뷰를 열 때만 로드)"""
     approved = (
-        Photo.query.filter_by(status="approved")
+        Photo.query.options(
+            load_only(
+                Photo.id,
+                Photo.relative_path,
+                Photo.event_name,
+                Photo.taken_date,
+                Photo.status,
+            )
+        )
+        .filter_by(status="approved")
         .order_by(Photo.taken_date.desc(), Photo.created_at.desc())
         .all()
     )
 
-    # 통계 계산
-    total_count = len(approved)
-    
-    # 신규 사진: 최근 7일 내에 승인된 사진 (created_at 기준)
-    from datetime import timedelta
-    seven_days_ago = datetime.utcnow() - timedelta(days=7)
-    new_count = Photo.query.filter_by(status="approved").filter(
-        Photo.created_at >= seven_days_ago
-    ).count()
-
     # 년도 > 월 > 일 계층 구조로 그룹화
     years_dict = {}
     for photo in approved:
-        year = photo.taken_date.year
-        month = photo.taken_date.month
-        day = photo.taken_date.day
-        
-        if year not in years_dict:
-            years_dict[year] = {}
-        if month not in years_dict[year]:
-            years_dict[year][month] = {}
-        if day not in years_dict[year][month]:
-            years_dict[year][month][day] = []
-        
-        years_dict[year][month][day].append(photo)
+        d = photo.taken_date
+        years_dict.setdefault(d.year, {}).setdefault(d.month, {}).setdefault(d.day, []).append(photo)
 
-    return render_template(
-        "archive.html", 
-        years_dict=years_dict, 
-        user=current_user(),
-        total_count=total_count,
-        new_count=new_count
-    )
+    return render_template("_archive_list.html", years_dict=years_dict)
 
 
 @app.route("/api/archive/photos")
 def api_archive_photos():
     """무한 스크롤을 위한 사진 API (정렬 지원)"""
-    import random
     from sqlalchemy import or_
     
     page = request.args.get("page", 1, type=int)
@@ -441,7 +429,9 @@ def api_archive_photos():
     tags_param = request.args.get("tags")  # 여러 태그 필터 (쉼표로 구분)
     sort_by = request.args.get("sort", "random")  # random, date, downloads
     
-    # 모든 승인된 사진 가져오기
+    page = max(page, 1)
+    per_page = min(max(per_page, 1), 100)
+
     query = Photo.query.filter_by(status="approved")
     
     # 태그 필터 적용 (여러 태그 중 하나라도 포함된 사진)
@@ -452,37 +442,44 @@ def api_archive_photos():
             tag_filters = [Photo.tags.contains(tag) for tag in tags_list]
             query = query.filter(or_(*tag_filters))
     
-    # 정렬 적용
+    total = query.count()
+
+    # 정렬 적용 (DB에서 정렬하고 필요한 페이지만 가져옴)
     if sort_by == "date":
         # 날짜순 (최신순)
-        query = query.order_by(Photo.taken_date.desc(), Photo.created_at.desc())
+        query = query.order_by(Photo.taken_date.desc(), Photo.created_at.desc(), Photo.id.desc())
     elif sort_by == "downloads":
         # 다운로드순 (다운로드 많은 순)
-        query = query.order_by(Photo.download_count.desc(), Photo.taken_date.desc())
+        query = query.order_by(Photo.download_count.desc(), Photo.taken_date.desc(), Photo.id.desc())
     else:
-        # 랜덤 (기본값)
-        pass
-    
-    if sort_by == "random":
-        all_approved = query.all()
-        # 매번 랜덤으로 섞기
-        shuffled = all_approved.copy()
-        random.shuffle(shuffled)
-        all_approved = shuffled
-    else:
-        all_approved = query.all()
-    
-    if not all_approved:
-        return jsonify({
-            "photos": [],
-            "has_more": False,
-            "page": page
-        })
-    
-    # 페이지네이션
+        # 랜덤 (기본값): 시드 기반 의사 난수 정렬 → 페이지 간 순서가 유지되어 중복/누락 없음
+        seed = request.args.get("seed", type=int)
+        if seed is None:
+            seed = date.today().toordinal()
+        prime = 2_147_483_647
+        m1 = (abs(seed) * 48_271 + 1) % prime or 1
+        m2 = (m1 * 69_621 + 7) % prime or 1
+        pid = cast(Photo.id, BigInteger)
+        shuffle_key = (((pid * pid) % prime) * m1 + pid * m2) % prime
+        query = query.order_by(shuffle_key, Photo.id)
+
     start = (page - 1) * per_page
-    end = start + per_page
-    photos_page = all_approved[start:end]
+    photos_page = (
+        query.options(
+            load_only(
+                Photo.id,
+                Photo.relative_path,
+                Photo.event_name,
+                Photo.taken_date,
+                Photo.tags,
+                Photo.status,
+                Photo.download_count,
+            )
+        )
+        .offset(start)
+        .limit(per_page)
+        .all()
+    )
     
     # 사진 데이터 포맷팅
     photos_data = []
@@ -497,13 +494,11 @@ def api_archive_photos():
             "download_count": photo.download_count or 0
         })
     
-    has_more = end < len(all_approved)
-    
     return jsonify({
         "photos": photos_data,
-        "has_more": has_more,
+        "has_more": start + len(photos_page) < total,
         "page": page,
-        "total": len(all_approved)
+        "total": total
     })
 
 
@@ -521,15 +516,18 @@ def api_upload_event_names():
         return jsonify({"event_names": []}), 400
     
     # 해당 날짜에 등록된 사진들의 행사명 목록 가져오기 (중복 제거)
-    photos = Photo.query.filter(
-        Photo.taken_date == target_date
-    ).all()
+    rows = (
+        db.session.query(Photo.event_name)
+        .filter(Photo.taken_date == target_date, Photo.event_name.isnot(None))
+        .distinct()
+        .all()
+    )
     
     # 행사명 추출 및 중복 제거
     event_names = set()
-    for photo in photos:
-        if photo.event_name and photo.event_name.strip():
-            event_names.add(photo.event_name.strip())
+    for (event_name,) in rows:
+        if event_name and event_name.strip():
+            event_names.add(event_name.strip())
     
     # 정렬하여 반환
     event_names_list = sorted(list(event_names))
@@ -554,15 +552,18 @@ def api_upload_tags():
         return jsonify({"tags": []}), 400
     
     # 해당 날짜에 등록된 사진들의 태그 목록 가져오기
-    photos = Photo.query.filter(
-        Photo.taken_date == target_date
-    ).all()
+    rows = (
+        db.session.query(Photo.tags)
+        .filter(Photo.taken_date == target_date, Photo.tags.isnot(None))
+        .distinct()
+        .all()
+    )
     
     # 태그 추출 및 중복 제거
     all_tags = set()
-    for photo in photos:
-        if photo.tags and photo.tags.strip():
-            tags_list = [tag.strip() for tag in photo.tags.split(",") if tag.strip()]
+    for (tags,) in rows:
+        if tags and tags.strip():
+            tags_list = [tag.strip() for tag in tags.split(",") if tag.strip()]
             all_tags.update(tags_list)
     
     # 정렬하여 반환
@@ -587,12 +588,13 @@ def api_archive_photos_download():
     
     try:
         # 각 사진의 다운로드 카운트 증가
-        photos = Photo.query.filter(Photo.id.in_(photo_ids)).all()
-        for photo in photos:
-            photo.download_count = (photo.download_count or 0) + 1
-        
+        # 행을 읽어오지 않고 DB에서 바로 증가
+        updated = Photo.query.filter(Photo.id.in_(photo_ids)).update(
+            {Photo.download_count: db.func.coalesce(Photo.download_count, 0) + 1},
+            synchronize_session=False,
+        )
         db.session.commit()
-        return jsonify({"success": True, "count": len(photos)})
+        return jsonify({"success": True, "count": updated})
     except Exception as e:
         db.session.rollback()
         app.logger.error(f"다운로드 카운트 증가 실패: {e}")
@@ -602,27 +604,28 @@ def api_archive_photos_download():
 @app.route("/api/archive/tags")
 def api_archive_tags():
     """사용 가능한 모든 태그 목록 반환"""
-    # 승인된 사진의 모든 태그 수집
-    approved_photos = Photo.query.filter_by(status="approved").filter(Photo.tags.isnot(None)).all()
-    all_tags = set()
-    
-    for photo in approved_photos:
-        if photo.tags:
-            tags_list = [tag.strip() for tag in photo.tags.split(",") if tag.strip()]
-            all_tags.update(tags_list)
-    
-    # 태그별 사진 개수 계산
+    # 태그 문자열별 사진 수만 한 번의 쿼리로 가져와서 집계
+    rows = (
+        db.session.query(Photo.tags, db.func.count(Photo.id))
+        .filter(Photo.status == "approved", Photo.tags.isnot(None), Photo.tags != "")
+        .group_by(Photo.tags)
+        .all()
+    )
+
     tag_counts = {}
-    for tag in all_tags:
-        count = Photo.query.filter_by(status="approved").filter(Photo.tags.contains(tag)).count()
-        tag_counts[tag] = count
+    for tags, count in rows:
+        for tag in {t.strip() for t in tags.split(",") if t.strip()}:
+            tag_counts[tag] = tag_counts.get(tag, 0) + count
     
     # 사진 개수 순으로 정렬
     sorted_tags = sorted(tag_counts.items(), key=lambda x: x[1], reverse=True)
     
-    return jsonify({
+    response = jsonify({
         "tags": [{"name": tag, "count": count} for tag, count in sorted_tags]
     })
+    # CDN에서 5분간 캐시하여 DB 조회 횟수 감소
+    response.headers["Cache-Control"] = "public, s-maxage=300, stale-while-revalidate=600"
+    return response
 
 
 @app.route("/files/<path:filename>")
