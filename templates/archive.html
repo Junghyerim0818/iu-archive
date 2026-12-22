@@ -106,57 +106,8 @@
 
     <!-- 날짜별 리스트 뷰 -->
     <div class="archive-list-view" id="listView" style="display: none;">
-      <div class="archive-container">
-      {% if years_dict %}
-        {% for year, months in years_dict.items()|sort(reverse=True) %}
-          <div class="date-accordion">
-            <div class="year-item" data-year="{{ year }}">
-              <div class="year-header" onclick="toggleYear({{ year }})">
-                <span class="year-title">{{ year }}년</span>
-                <span class="expand-icon">▶</span>
-              </div>
-              <div class="year-content">
-                <div class="month-list">
-                  {% for month, days in months.items()|sort(reverse=True) %}
-                    <div class="month-item" data-month="{{ year }}-{{ month }}">
-                      <div class="month-header" onclick="toggleMonth({{ year }}, {{ month }})">
-                        <span class="month-title">{{ month }}월</span>
-                        <span class="expand-icon">▶</span>
-                      </div>
-                      <div class="month-content">
-                        <div class="day-list">
-                          {% for day, photos in days.items()|sort(reverse=True) %}
-                            <div class="day-item">
-                              <div class="day-header" onclick="toggleDay({{ year }}, {{ month }}, {{ day }})">
-                                <span class="day-title">{{ day }}일 ({{ photos|length }}개)</span>
-                                <span class="expand-icon">▶</span>
-                              </div>
-                              <div class="day-content" style="display: none;">
-                                {% for photo in photos %}
-                                  <div class="photo-item" data-photo-id="{{ photo.id }}">
-                                    <img src="{{ file_url(photo) }}" alt="{{ photo.event_name }}" loading="lazy">
-                                    <div class="photo-info">
-                                      {{ photo.event_name or '기타' }}
-                                    </div>
-                                  </div>
-                                {% endfor %}
-                              </div>
-                            </div>
-                          {% endfor %}
-                        </div>
-                      </div>
-                    </div>
-                  {% endfor %}
-                </div>
-              </div>
-            </div>
-          </div>
-        {% endfor %}
-      {% else %}
-        <div class="empty-state">
-          <p>아직 승인된 사진이 없습니다.</p>
-        </div>
-      {% endif %}
+      <div class="archive-container" id="listContainer">
+        <div class="loading-indicator" id="listLoading"><p>사진을 불러오는 중...</p></div>
       </div>
     </div>
   </div>
@@ -235,14 +186,34 @@ function initializeListViewModel() {
 }
 
 // 날짜별 리스트 뷰로 전환할 때 초기화
+let listViewLoaded = false;
 const originalSwitchView = switchView;
 switchView = function(view) {
   originalSwitchView(view);
   if (view === 'list') {
-    // 약간의 지연 후 초기화 (DOM이 완전히 렌더링된 후)
-    setTimeout(() => {
-      initializeListViewModel();
-    }, 100);
+    if (!listViewLoaded) {
+      // 날짜별 리스트는 처음 열 때 한 번만 서버에서 불러옴
+      listViewLoaded = true;
+      fetch('/archive/list')
+        .then(response => {
+          if (!response.ok) throw new Error('list load failed');
+          return response.text();
+        })
+        .then(html => {
+          document.getElementById('listContainer').innerHTML = html;
+          initializeListViewModel();
+        })
+        .catch(() => {
+          listViewLoaded = false;
+          document.getElementById('listContainer').innerHTML =
+            '<div class="empty-state"><p>사진을 불러올 수 없습니다.</p></div>';
+        });
+    } else {
+      // 약간의 지연 후 초기화 (DOM이 완전히 렌더링된 후)
+      setTimeout(() => {
+        initializeListViewModel();
+      }, 100);
+    }
   }
 };
 
@@ -295,6 +266,7 @@ function formatDate(dateString) {
 
 // 무한 스크롤 갤러리 뷰
 let currentPage = 1;
+let randomSeed = Math.floor(Math.random() * 1000000000); // 랜덤 정렬 시드 (페이지 간 순서 유지)
 let isLoading = false;
 let hasMore = true;
 const galleryContainer = document.getElementById('galleryContainer');
@@ -477,7 +449,10 @@ function loadGalleryPhotos() {
   loadingIndicator.style.display = 'block';
   galleryEmptyState.style.display = 'none';
   
-  let url = `/api/archive/photos?page=${currentPage}&per_page=50&sort=${currentSort}`;
+  if (currentPage === 1) {
+    randomSeed = Math.floor(Math.random() * 1000000000);
+  }
+  let url = `/api/archive/photos?page=${currentPage}&per_page=50&sort=${currentSort}&seed=${randomSeed}`;
   if (selectedTags.length > 0) {
     // 여러 태그를 쉼표로 구분하여 전달
     const tagsParam = selectedTags.map(tag => encodeURIComponent(tag)).join(',');
